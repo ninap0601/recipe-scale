@@ -1,192 +1,1152 @@
-// ═══════════════════════════════════════
-// 智能菜谱秤 - 前端界面
-// 托管在GitHub Pages，所有改动只改这个文件
-// ═══════════════════════════════════════
+// ═══════════════════════════════════════════════════
+// 智能菜谱秤 v2 — 高明度极简界面 · 分碗称量 · 横竖屏自适应
+// 托管在 GitHub Pages，兼容现有 ESP32-S3 (/w, /tare) 与本地演示模式
+// ═══════════════════════════════════════════════════
 
 (function(){
-const RECIPE_URL='https://ninap0601.github.io/recipe-scale/recipes.json';
-const API=window.SCALE_ORIGIN||'';
+const DEMO = Boolean(window.LOCAL_DEMO);
+const RECIPE_URL = DEMO
+  ? './recipes.json'
+  : (window.RECIPE_URL || 'https://ninap0601.github.io/recipe-scale/recipes.json');
+const API = window.SCALE_ORIGIN || '';
 
-// ── 注入CSS ──
-const style=document.createElement('style');
-style.textContent=`
-*{margin:0;padding:0;box-sizing:border-box}
-body{font-family:system-ui;background:#1a1a2e;color:#e8e8e8;max-width:420px;margin:0 auto;min-height:100vh;display:block!important;align-items:initial!important;justify-content:initial!important;text-align:left!important}
-.hd{padding:12px 16px;border-bottom:2px solid #333;display:flex;justify-content:space-between;align-items:center}
-.b{background:#2d2d44;border:2px solid #444;color:#e8e8e8;padding:8px 14px;border-radius:4px;font-size:16px;cursor:pointer}
-.bp{background:#ff6b35;border-color:#ff8c42;color:#1a1a2e;font-weight:bold}
-.bg{background:#2ecc71;border-color:#27ae60;color:#1a1a2e;font-weight:bold}
-.c{background:#16213e;border:2px solid #333;border-radius:6px;padding:14px;margin:8px 16px}
-.wb{background:#0a0a1a;border:3px solid #333;border-radius:8px;padding:20px;text-align:center;margin:12px 16px}
-.wn{font-size:48px;font-weight:bold;color:#ffd166;font-family:'Courier New',monospace}
-.bar{height:6px;background:#222;border-radius:3px;margin:8px 0;overflow:hidden}
-.bf{height:100%;background:#ffd166;border-radius:3px;transition:width .3s}
-.sc{background:#0a0a1a;border:2px solid #ff6b35;border-radius:8px;padding:16px;margin:12px 16px}
-.tm{font-size:36px;font-family:'Courier New';color:#ffd166;text-align:center}
-.warn{background:#2d1810;border:2px solid #ff6b35;border-radius:6px;padding:12px;margin:8px 16px}
-h3{font-size:13px;color:#ff6b35;padding:0 16px;margin:8px 0}
-.hidden{display:none}
-.fire{display:flex;align-items:flex-end;gap:2px;height:30px;justify-content:center}
-.fl{width:5px;border-radius:2px 2px 0 0;animation:fk .3s infinite alternate}
-@keyframes fk{0%{opacity:.7}100%{opacity:1}}
-.page{display:none}.page.active{display:block}
+// ── 注入样式（高明度暖白底 · 极细结构线 · 单一低饱和跳色 · 零暗黑）──
+const style = document.createElement('style');
+style.textContent = `
+:root{
+  --bg:#F4F3EE;
+  --surface:#FFFFFF;
+  --surface-2:#ECEAE2;
+  --line:#DEDBD2;
+  --line-strong:#C8C4B8;
+  --ink:#1D1F21;
+  --ink-2:#5F6368;
+  --ink-3:#91959A;
+  --accent:#D46F5E;
+  --accent-soft:#F7E5E1;
+  --ok:#2E6F5E;
+  --ok-soft:#E2EFEA;
+  --warn:#B85D3B;
+  --warn-soft:#F6EAE4;
+  --radius:12px;
+  --mono:'SF Mono', ui-monospace, Menlo, Consolas, monospace;
+  --sans:-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Helvetica Neue', sans-serif;
+}
+*{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%}
+body{
+  font-family:var(--sans)!important;
+  background:var(--bg)!important;
+  color:var(--ink)!important;
+  display:block!important;
+  text-align:left!important;
+  min-height:100vh;
+  line-height:1.5;
+  -webkit-font-smoothing:antialiased;
+}
+button{font-family:inherit;cursor:pointer;border:none;background:none;color:inherit}
+
+/* 顶部全局并行计时条 */
+#float-timers{
+  position:sticky;top:0;z-index:50;
+  display:flex;gap:8px;flex-wrap:wrap;
+  padding:0 16px;
+}
+#float-timers:not(:empty){
+  padding:10px 16px;
+  background:var(--ink);
+  color:#F4F3EE;
+}
+.ft-chip{
+  display:inline-flex;align-items:center;gap:10px;
+  background:rgba(255,255,255,0.1);
+  border:1px solid rgba(255,255,255,0.18);
+  border-radius:999px;padding:5px 12px;font-size:13px;
+}
+.ft-chip.done{background:var(--ok);border-color:var(--ok)}
+.ft-time{font-family:var(--mono);font-variant-numeric:tabular-nums;font-weight:600;letter-spacing:0.5px}
+.ft-x{opacity:.7;font-size:14px;padding:0 2px}
+
+/* 页面容器 */
+.page{display:none;max-width:1040px;margin:0 auto;padding:0 18px 96px}
+.page.active{display:block}
+
+/* 顶栏 */
+.topbar{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:16px 0 14px;
+  border-bottom:1px solid var(--line);
+  margin-bottom:20px;
+}
+.brand{
+  display:flex;align-items:center;gap:10px;
+  font-size:15px;font-weight:600;letter-spacing:0.04em;
+}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--accent);display:inline-block}
+.dot.online{background:var(--ok)}
+.meta{font-size:12px;color:var(--ink-3);font-variant-numeric:tabular-nums}
+
+/* 按钮体系 */
+.btn{
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  height:42px;padding:0 16px;border-radius:10px;
+  font-size:14px;font-weight:500;
+  background:var(--surface);border:1px solid var(--line-strong);color:var(--ink);
+  transition:background .15s,border-color .15s,transform .08s;
+}
+.btn:active{transform:scale(.98)}
+.btn-sm{height:34px;padding:0 12px;font-size:13px;border-radius:8px}
+.btn-primary{background:var(--ink);border-color:var(--ink);color:#fff}
+.btn-accent{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn-ok{background:var(--ok);border-color:var(--ok);color:#fff}
+.btn-ghost{background:transparent;border-color:transparent;color:var(--ink-2)}
+.btn-block{width:100%;height:48px;font-size:15px}
+
+/* 卡片与栅格 */
+.card{
+  background:var(--surface);
+  border:1px solid var(--line);
+  border-radius:var(--radius);
+  padding:18px;
+}
+.grid-2{display:grid;grid-template-columns:1fr;gap:16px}
+@media (min-width:780px){
+  .page{padding:0 28px 96px}
+  .grid-2{grid-template-columns:1.05fr 1fr;gap:24px;align-items:start}
+  .grid-cook{grid-template-columns:1.25fr 0.9fr}
+}
+
+/* 章节小标题 */
+.eyebrow{
+  font-size:11px;font-weight:600;letter-spacing:0.12em;text-transform:uppercase;
+  color:var(--ink-3);margin-bottom:10px;
+}
+.title-lg{font-size:24px;font-weight:600;letter-spacing:-0.01em;line-height:1.25}
+.title-md{font-size:18px;font-weight:600;line-height:1.35}
+
+/* 超大称重仪表盘 */
+.scale-panel{
+  background:var(--surface);
+  border:1px solid var(--line);
+  border-radius:16px;
+  padding:26px 22px 20px;
+  text-align:center;
+}
+.scale-panel.is-ok{border-color:var(--ok);background:#FAFDFB}
+.scale-panel.is-over{border-color:var(--warn);background:#FDF9F7}
+.weight-readout{
+  font-family:var(--mono);
+  font-variant-numeric:tabular-nums;
+  font-size:clamp(54px, 9vw, 84px);
+  font-weight:400;
+  letter-spacing:-0.03em;
+  line-height:1;
+  color:var(--ink);
+  margin:10px 0 8px;
+}
+.weight-unit{font-size:22px;color:var(--ink-3);margin-left:4px;font-weight:400}
+.target-line{font-size:14px;color:var(--ink-2);font-variant-numeric:tabular-nums}
+.target-line strong{color:var(--ink);font-weight:600}
+
+.progress-track{
+  height:5px;background:var(--surface-2);border-radius:99px;
+  overflow:hidden;margin:16px 0 10px;
+}
+.progress-fill{
+  height:100%;width:0%;background:var(--accent);
+  border-radius:99px;transition:width .25s ease, background .2s ease;
+}
+.status-text{font-size:14px;font-weight:500;color:var(--ink-2);min-height:22px}
+.status-text.ok{color:var(--ok)}
+.status-text.over{color:var(--warn)}
+
+/* 菜谱列表 */
+.recipe-grid{display:grid;grid-template-columns:1fr;gap:10px}
+@media (min-width:780px){.recipe-grid{grid-template-columns:1fr 1fr}}
+.recipe-item{
+  background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);
+  padding:16px 18px;cursor:pointer;display:flex;justify-content:space-between;align-items:flex-start;gap:12px;
+  transition:border-color .15s,background .15s;
+}
+.recipe-item:hover{border-color:var(--ink)}
+.recipe-item.featured{border-color:var(--accent);background:#FFFDFC}
+.tag{
+  display:inline-block;font-size:11px;padding:2px 8px;border-radius:99px;
+  background:var(--surface-2);color:var(--ink-2);font-weight:500;
+}
+.tag-accent{background:var(--accent-soft);color:var(--accent)}
+.tag-ok{background:var(--ok-soft);color:var(--ok)}
+
+/* 备料勾选列表 */
+.check-list{list-style:none;display:flex;flex-direction:column;gap:6px}
+.check-row{
+  display:flex;align-items:flex-start;gap:10px;
+  padding:9px 10px;border-radius:8px;cursor:pointer;
+  transition:background .12s;font-size:14px;
+}
+.check-row:hover{background:var(--bg)}
+.check-row.checked{color:var(--ink-3);text-decoration:line-through}
+.check-box{
+  width:18px;height:18px;border-radius:5px;border:1.5px solid var(--line-strong);
+  flex-shrink:0;margin-top:2px;display:flex;align-items:center;justify-content:center;
+  background:#fff;transition:all .15s;
+}
+.check-row.checked .check-box{background:var(--ok);border-color:var(--ok);color:#fff}
+
+/* 提示框 */
+.notice{
+  background:var(--warn-soft);border-left:3px solid var(--warn);
+  padding:11px 14px;border-radius:0 8px 8px 0;font-size:13px;color:var(--ink);
+  margin-bottom:10px;
+}
+
+/* 碗与配料胶囊 */
+.bowl-tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+.bowl-tab{
+  font-size:12px;padding:6px 12px;border-radius:99px;
+  border:1px solid var(--line);background:var(--surface);color:var(--ink-2);
+  cursor:pointer;
+}
+.bowl-tab.active{background:var(--ink);border-color:var(--ink);color:#fff}
+.bowl-tab.done{border-color:var(--ok);color:var(--ok);background:var(--ok-soft)}
+
+.pill-list{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.pill{
+  font-size:12px;padding:4px 10px;border-radius:99px;
+  background:var(--surface-2);color:var(--ink-2);cursor:pointer;
+}
+.pill.active{background:var(--accent);color:#fff;font-weight:500}
+.pill.done{background:var(--ok-soft);color:var(--ok)}
+
+/* 换碗遮罩卡片 */
+.vessel-gate{
+  background:var(--surface);border:1.5px solid var(--ink);border-radius:16px;
+  padding:28px 22px;text-align:center;
+}
+
+/* 开火页 */
+.step-hero{
+  background:var(--surface);border:1px solid var(--line);border-radius:16px;
+  padding:24px 22px;
+}
+.step-text{font-size:clamp(20px, 2.8vw, 26px);font-weight:600;line-height:1.4;margin:12px 0 10px}
+.step-detail{font-size:14px;color:var(--ink-2);line-height:1.65}
+.visual-box{
+  margin-top:18px;padding:16px;border-radius:12px;background:var(--bg);
+  display:flex;align-items:center;justify-content:space-between;gap:16px;
+}
+.timer-big{
+  font-family:var(--mono);font-variant-numeric:tabular-nums;
+  font-size:clamp(46px, 7vw, 68px);font-weight:400;line-height:1;color:var(--ink);
+  text-align:center;margin:12px 0;
+}
+.timer-big.urgent{color:var(--accent)}
+
+.step-row{
+  display:flex;align-items:flex-start;gap:10px;
+  padding:9px 10px;border-radius:8px;cursor:pointer;font-size:13px;color:var(--ink-2);
+}
+.step-row:hover{background:var(--surface-2)}
+.step-row.active{background:var(--surface);color:var(--ink);font-weight:500;border:1px solid var(--line)}
+.step-row.done{opacity:.48}
+.step-num{
+  width:20px;height:20px;border-radius:50%;flex-shrink:0;
+  display:inline-flex;align-items:center;justify-content:center;
+  font-size:11px;font-family:var(--mono);background:var(--surface-2);color:var(--ink-2);
+}
+.step-row.active .step-num{background:var(--accent);color:#fff}
+.step-row.done .step-num{background:var(--ok-soft);color:var(--ok)}
+
+/* 开关样式 */
+.toggle-row{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  font-size:13px;color:var(--ink-2);padding:8px 0;
+}
+.switch{
+  width:38px;height:22px;border-radius:99px;background:var(--line-strong);
+  position:relative;transition:background .2s;flex-shrink:0;
+}
+.switch::after{
+  content:'';position:absolute;top:3px;left:3px;width:16px;height:16px;
+  border-radius:50%;background:#fff;transition:transform .2s;
+}
+.switch.on{background:var(--ok)}
+.switch.on::after{transform:translateX(16px)}
+
+/* 底部演示称重条（仅本地无真秤预览模式显示） */
+#demo-bar{
+  position:fixed;left:0;right:0;bottom:0;z-index:60;
+  background:rgba(29,31,33,0.95);color:#F4F3EE;
+  backdrop-filter:blur(8px);
+  padding:10px 18px;
+  display:flex;align-items:center;gap:12px;flex-wrap:wrap;
+  font-size:12px;
+}
+#demo-bar input[type=range]{flex:1;min-width:140px;accent-color:var(--accent)}
+.demo-pill{
+  padding:4px 10px;border-radius:6px;background:rgba(255,255,255,0.14);
+  color:#fff;font-size:12px;
+}
+.hidden{display:none!important}
 `;
 document.head.appendChild(style);
 
 // ── 状态 ──
-let recipes=[],R=null,bw=0,si=0,ci=0,tmr=0,tmrT=0,tmrR=false,paused=false,cw=0;
+let recipes = [];
+let R = null;
+let bowls = [];       // 规范化后的分碗数组
+let bw = 0;           // 锁定后的主料克重
+let bi = 0;           // 当前碗索引
+let ii = 0;           // 当前碗内配料索引
+let bowlReady = false;// 当前碗是否已放上并归零
+let ci = 0;           // 当前做菜步索引
+let tmr = 0, tmrT = 0, tmrR = false, paused = false;
+let rawW = 0;         // 秤上报的原始克重
+let softOffset = 0;   // 软件去皮偏移（避免旧秤归零延迟/负重）
+let tareFreezeUntil = 0;
+let scaleOnline = false;
+let autoAdvance = true;
+let autoHoldStart = 0;
+let autoAdvancedLock = false;
+let prepChecks = {};
+let floatTimers = []; // [{id, label, left, total, done}]
+let voiceOn = false;
+let recognition = null;
 
-// ── 工具 ──
+// ── 声音（Web Audio 清脆轻叮 + 语音）──
+let audioCtx = null;
+function beep(type){
+  try{
+    if(!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+    o.connect(g); g.connect(audioCtx.destination);
+    o.type = 'sine';
+    o.frequency.value = type==='done' ? 880 : type==='warn' ? 520 : 660;
+    g.gain.setValueAtTime(0.001, audioCtx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.12, audioCtx.currentTime + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + (type==='done'?0.35:0.18));
+    o.start(); o.stop(audioCtx.currentTime + 0.36);
+  }catch(e){}
+}
+function speak(t){
+  if(!t || !('speechSynthesis' in window)) return;
+  try{
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(t);
+    u.lang = 'zh-CN'; u.rate = 0.96;
+    speechSynthesis.speak(u);
+  }catch(e){}
+}
+
+// ── 工具函数 ──
 function $(id){return document.getElementById(id);}
-function show(id){document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));$(id).classList.add('active');}
-function speak(t){if(!t||!('speechSynthesis' in window))return;speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.lang='zh-CN';u.rate=.9;speechSynthesis.speak(u);}
-function fmt(s){return Math.floor(s/60)+':'+(s%60<10?'0':'')+(s%60);}
+function show(id){
+  document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));
+  $(id).classList.add('active');
+  window.scrollTo(0,0);
+}
+function fmtTime(s){
+  const m = Math.floor(s/60), r = s%60;
+  return m + ':' + (r<10?'0':'') + r;
+}
+function currentW(){
+  if(Date.now() < tareFreezeUntil) return 0;
+  const v = rawW - softOffset;
+  return Math.abs(v) < 0.25 ? 0 : Math.round(v*10)/10;
+}
+function roundNice(v){
+  if(v < 10) return Math.round(v*2)/2; // 贴合旧秤 0.5g 步进
+  return Math.round(v*10)/10;
+}
 
-// ── 构建HTML ──
-document.body.innerHTML=`
+// 将旧格式菜谱无缝兼容成 bowls 结构
+function normalizeBowls(recipe){
+  if(recipe.bowls && recipe.bowls.length) return recipe.bowls;
+  return [{
+    name: '调料碗',
+    stepTag: '碗 1 / 1 · 同碗连续称',
+    instruction: '放上调料碗，依次倒入下列调料',
+    afterAction: null,
+    items: (recipe.seasonings || []).map(s=>({name:s.name, r:s.r, unit:s.unit, note:''}))
+  }];
+}
 
+function calcVal(item){
+  const base = bw > 0 ? bw : R.base.amount;
+  return roundNice(base * item.r);
+}
+
+// ── 极简线条图示（SVG，零 emoji）──
+function renderVisual(key, fire){
+  const fireMap = {
+    off: {label:'无需开火', bars:0},
+    small: {label:'小火 · 电磁炉 3–4 档', bars:1},
+    medium: {label:'中火 · 电磁炉 5–6 档', bars:2},
+    large: {label:'大火 · 电磁炉 8–9 档', bars:3}
+  };
+  const f = fireMap[fire] || fireMap.off;
+  let bars = '';
+  for(let i=0;i<3;i++){
+    const active = i < f.bars;
+    bars += `<span style="display:inline-block;width:16px;height:6px;border-radius:3px;background:${active?'var(--accent)':'var(--line)'}"></span>`;
+  }
+  const icons = {
+    'mix-wet': `<svg width="44" height="44" viewBox="0 0 44 44" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 22h28c0 9-6 15-14 15S8 31 8 22Z"/><path d="M18 14c0-3 4-6 4-6s4 3 4 6a4 4 0 1 1-8 0Z" stroke="var(--accent)"/></svg>`,
+    'fold': `<svg width="44" height="44" viewBox="0 0 44 44" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 23h28c0 8-6 14-14 14S8 31 8 23Z"/><path d="M29 9l-8 14M25 8l-3 5M33 11l-3 5" stroke="var(--accent)"/><circle cx="17" cy="28" r="1.3" fill="currentColor"/><circle cx="24" cy="30" r="1.3" fill="currentColor"/></svg>`,
+    'rest': `<svg width="44" height="44" viewBox="0 0 44 44" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="22" cy="23" r="13"/><path d="M22 15v8l5 3" stroke="var(--accent)"/><path d="M18 7h8"/></svg>`,
+    'pan': `<svg width="44" height="44" viewBox="0 0 44 44" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M6 25h24a4 4 0 0 1-4 4H10a4 4 0 0 1-4-4Z"/><path d="M30 25h8"/><path d="M14 19c0-2 2-3 2-5M22 19c0-2 2-3 2-5" stroke="var(--accent)"/></svg>`,
+    'bubbles': `<svg width="44" height="44" viewBox="0 0 44 44" fill="none" stroke="currentColor" stroke-width="1.5"><ellipse cx="22" cy="24" rx="15" ry="11"/><circle cx="16" cy="22" r="2.2" stroke="var(--accent)"/><circle cx="24" cy="20" r="1.6" stroke="var(--accent)"/><circle cx="27" cy="26" r="2.5" stroke="var(--accent)"/><circle cx="19" cy="28" r="1.4" stroke="var(--accent)"/></svg>`,
+    'flip': `<svg width="44" height="44" viewBox="0 0 44 44" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M11 25a11 11 0 0 1 20-5" stroke="var(--accent)"/><path d="M28 15l4 5-6 1" stroke="var(--accent)"/><ellipse cx="22" cy="30" rx="13" ry="4"/></svg>`,
+    'plate': `<svg width="44" height="44" viewBox="0 0 44 44" fill="none" stroke="currentColor" stroke-width="1.5"><ellipse cx="22" cy="29" rx="16" ry="6"/><ellipse cx="22" cy="24" rx="10" ry="3.5" stroke="var(--accent)"/><ellipse cx="22" cy="19" rx="9" ry="3"/></svg>`
+  };
+  return `
+    <div class="visual-box">
+      <div style="display:flex;align-items:center;gap:14px">
+        <div style="color:var(--ink)">${icons[key] || icons['pan']}</div>
+        <div>
+          <div style="font-size:11px;letter-spacing:.08em;color:var(--ink-3);text-transform:uppercase">火候与状态</div>
+          <div style="font-size:14px;font-weight:500;margin-top:2px">${f.label}</div>
+        </div>
+      </div>
+      <div style="display:flex;gap:5px;align-items:center">${bars}</div>
+    </div>
+  `;
+}
+
+// ── 构建骨架 HTML ──
+document.body.innerHTML = `
+<div id="float-timers"></div>
+
+<!-- 1. 首页 -->
 <div class="page" id="pg-home">
-  <div class="hd"><span style="color:#ff6b35;font-size:14px">🍳 智能菜谱秤</span><span style="font-size:11px;color:#555" id="ver"></span></div>
-  <div class="wb">
-    <div class="wn" id="w0">0.0<span style="font-size:18px;color:#888">g</span></div>
-    <p style="font-size:12px;color:#555;margin-top:4px">实时重量</p>
-    <button class="b" style="width:80%;margin-top:8px" onclick="doTare()">归零</button>
+  <div class="topbar">
+    <div class="brand"><span class="dot" id="conn-dot"></span><span>KITCHEN SCALE</span></div>
+    <span class="meta" id="conn-txt">连接检测中</span>
   </div>
-  <h3>▸ 菜谱</h3>
-  <div id="rl"></div>
+  <div class="grid-2">
+    <div>
+      <div class="scale-panel">
+        <div class="eyebrow">实时读数</div>
+        <div class="weight-readout" id="w0">0.0<span class="weight-unit">g</span></div>
+        <div class="meta" style="margin-bottom:16px">放上容器点击去皮，或直接从右侧选菜开始</div>
+        <button class="btn" style="min-width:160px" onclick="doTare()">去皮归零</button>
+      </div>
+    </div>
+    <div>
+      <div class="eyebrow" id="ver">食谱</div>
+      <div class="recipe-grid" id="rl"></div>
+    </div>
+  </div>
 </div>
 
+<!-- 2. 备料门禁页 -->
 <div class="page" id="pg-prep">
-  <div class="hd"><button class="b" onclick="goHome()">← 返回</button><span style="font-size:13px" id="pt"></span></div>
-  <div id="pw"></div><div id="pl"></div>
-  <div style="padding:16px"><button class="b bp" style="width:100%;padding:12px;font-size:18px" onclick="goMain()">都准备好了 →</button></div>
+  <div class="topbar">
+    <button class="btn btn-sm" onclick="goHome()">← 食谱</button>
+    <div style="text-align:center">
+      <div style="font-size:15px;font-weight:600" id="pt"></div>
+      <div class="meta" id="pt-sub"></div>
+    </div>
+    <span class="meta" id="prep-count">0 / 0</span>
+  </div>
+  <div id="pw"></div>
+  <div class="grid-2">
+    <div id="prep-left"></div>
+    <div id="prep-right"></div>
+  </div>
+  <div style="margin-top:20px;display:flex;gap:12px;flex-wrap:wrap">
+    <button class="btn btn-primary btn-block" style="flex:1;min-width:220px" onclick="goMain()">东西都摆齐了，去称主料 →</button>
+  </div>
 </div>
 
+<!-- 3. 称主料页 -->
 <div class="page" id="pg-main">
-  <div class="hd"><button class="b" onclick="goPrep()">← 备料</button><span style="font-size:13px">⚖️ 称主料</span></div>
-  <div style="padding:16px;text-align:center"><p style="color:#ffd166;font-size:16px;margin-bottom:4px">📦 放上主料</p><p style="font-size:14px;color:#888" id="mh"></p></div>
-  <div class="wb" style="border-color:#ff6b35">
-    <div class="wn" id="wm">0.0<span style="font-size:18px;color:#888">g</span></div>
-    <p style="font-size:13px;color:#888;margin-top:4px" id="ms"></p>
-    <button class="b" style="width:60%;margin-top:8px" onclick="doTare()">归零</button>
+  <div class="topbar">
+    <button class="btn btn-sm" onclick="goPrep()">← 备料清单</button>
+    <span style="font-size:14px;font-weight:600">第一步 · 称主料定比例</span>
+    <button class="btn btn-sm" onclick="speakMain()">重播语音</button>
   </div>
-  <div id="mc" class="hidden" style="padding:0 16px"><div class="c" style="margin:0;cursor:default" id="ml"></div><button class="b bp" style="width:100%;margin-top:12px;padding:12px;font-size:18px" onclick="goS()">确认，开始称调料 →</button></div>
-  <div style="padding:16px"><button class="b" style="width:100%" onclick="speak('把'+R.base.name+'放在秤上')">🔊 再说一遍</button></div>
+  <div class="grid-2">
+    <div class="scale-panel">
+      <div class="eyebrow" id="mh-tag">主料</div>
+      <div class="title-md" id="mh-title"></div>
+      <div class="meta" id="mh-sub" style="margin-top:4px"></div>
+      <div class="weight-readout" id="wm">0.0<span class="weight-unit">g</span></div>
+      <div class="status-text" id="ms">把容器放上秤归零后倒入主料</div>
+      <div style="display:flex;gap:10px;justify-content:center;margin-top:18px;flex-wrap:wrap">
+        <button class="btn" onclick="doTare()">放好容器 · 归零</button>
+        <button class="btn btn-ghost" onclick="useDefaultBase()">直接按参考量开始</button>
+      </div>
+    </div>
+    <div>
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:12px">
+          <div class="eyebrow" style="margin:0">按当前重量自动换算</div>
+          <span class="tag tag-accent" id="yield-badge"></span>
+        </div>
+        <div id="ml"></div>
+        <button class="btn btn-accent btn-block" id="btn-lock-main" style="margin-top:16px" onclick="goBowls()">锁定主料，开始分碗称量 →</button>
+      </div>
+    </div>
+  </div>
 </div>
 
+<!-- 4. 分碗称量页 -->
 <div class="page" id="pg-s">
-  <div class="hd"><button class="b" onclick="goMain()">←</button><span style="font-size:12px;color:#888" id="sp"></span></div>
-  <div class="c" id="si2" style="cursor:default"></div>
-  <div class="wb">
-    <div class="wn" id="ws2">0.0<span style="font-size:18px;color:#888">g</span></div>
-    <div id="wst" style="font-size:13px;color:#888;margin:4px 0"></div>
-    <div class="bar"><div class="bf" id="sb"></div></div>
-    <div id="wss" style="font-size:14px;margin-top:4px"></div>
-    <button class="b" style="width:60%;margin-top:8px" onclick="doTare()">归零</button>
+  <div class="topbar">
+    <button class="btn btn-sm" onclick="goMain()">← 主料</button>
+    <span style="font-size:14px;font-weight:600" id="sp"></span>
+    <button class="btn btn-sm" onclick="speakCurItem()">重播语音</button>
   </div>
-  <div style="padding:0 16px">
-    <button class="b bg" id="bsn" style="width:100%;padding:12px;font-size:16px" onclick="sN()">✓ 好了，下一个</button>
-    <button class="b" style="width:100%;margin-top:8px" onclick="speak(sSpk())">🔊 再说一遍</button>
+  <div class="bowl-tabs" id="bowl-tabs"></div>
+
+  <!-- 换碗门禁状态 -->
+  <div id="vessel-gate-wrap" class="hidden">
+    <div class="vessel-gate">
+      <div class="eyebrow" id="vg-tag"></div>
+      <div class="title-lg" id="vg-name" style="margin-bottom:8px"></div>
+      <p style="font-size:15px;color:var(--ink-2);max-width:460px;margin:0 auto 20px" id="vg-inst"></p>
+      <div id="vg-preview" style="max-width:360px;margin:0 auto 22px;text-align:left;background:var(--bg);padding:12px 16px;border-radius:10px"></div>
+      <button class="btn btn-primary" style="min-width:220px;height:48px;font-size:15px" onclick="confirmVessel()">碗已放上秤 · 归零开始</button>
+    </div>
+  </div>
+
+  <!-- 称量进行中 -->
+  <div id="weigh-wrap" class="grid-2 hidden">
+    <div class="scale-panel" id="scale-card">
+      <div class="eyebrow" id="cur-bowl-label"></div>
+      <div class="title-lg" id="cur-item-name"></div>
+      <div class="meta" id="cur-item-note" style="margin-top:4px"></div>
+      <div class="weight-readout" id="ws2">0.0<span class="weight-unit">g</span></div>
+      <div class="target-line" id="wst"></div>
+      <div class="progress-track"><div class="progress-fill" id="sb"></div></div>
+      <div class="status-text" id="wss">等待倒入...</div>
+      <div style="display:flex;gap:10px;justify-content:center;margin-top:18px">
+        <button class="btn" onclick="doTare()">手动归零</button>
+        <button class="btn btn-ok" id="bsn" onclick="nextItem()">好了，下一项 →</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="eyebrow">本碗配料（同碗连续称）</div>
+      <div class="pill-list" id="item-pills"></div>
+      <div id="bowl-after-box" style="margin-top:16px"></div>
+      <div style="border-top:1px solid var(--line);margin-top:16px;padding-top:10px">
+        <div class="toggle-row">
+          <span>到位稳定 1.8 秒自动归零切下一项</span>
+          <button class="switch on" id="sw-auto" onclick="toggleAuto()"></button>
+        </div>
+      </div>
+    </div>
   </div>
 </div>
 
+<!-- 5. 开火指挥页 -->
 <div class="page" id="pg-cook">
-  <div class="hd"><button class="b" id="bpp" onclick="tP()">⏸ 暂停</button><span style="font-size:12px;color:#888" id="cp2"></span><button class="b" onclick="goHome()">✕</button></div>
-  <div style="height:4px;background:#333"><div id="cb2" style="height:100%;background:linear-gradient(90deg,#ff6b35,#ffd166);transition:width .5s"></div></div>
-  <div id="fd" style="display:flex;justify-content:center;gap:20px;padding:12px 0"></div>
-  <div class="sc"><div style="display:flex;justify-content:space-between;margin-bottom:6px"><span style="font-size:12px;color:#ff6b35" id="cl2"></span><span style="font-size:11px;color:#888" id="cs2"></span></div><p style="font-size:18px;line-height:1.5" id="ctt"></p></div>
-  <div id="tb" class="hidden" style="text-align:center;padding:12px 16px"><p style="font-size:12px;color:#888" id="tl2"></p><div class="tm" id="tn2"></div><div class="bar"><div class="bf" id="tb2"></div></div></div>
-  <div style="padding:8px 16px;display:flex;gap:8px"><button class="b" style="flex:1;font-size:14px" onclick="speakStep()">🔊</button><button class="b" style="flex:1;font-size:14px" onclick="cP()">←</button><button class="b bp" style="flex:1;font-size:14px" onclick="cN()">下一步 →</button></div>
-  <div style="margin:8px 16px" id="csl"></div>
+  <div class="topbar">
+    <button class="btn btn-sm" onclick="goBowls()">← 分碗</button>
+    <span style="font-size:14px;font-weight:600" id="cp2"></span>
+    <div style="display:flex;gap:8px">
+      <button class="btn btn-sm" id="btn-voice" onclick="toggleVoice()">免手口令：关</button>
+      <button class="btn btn-sm" onclick="goHome()">退出</button>
+    </div>
+  </div>
+
+  <div class="progress-track" style="margin:0 0 18px"><div class="progress-fill" id="cb2" style="background:var(--ink)"></div></div>
+
+  <div class="grid-2 grid-cook">
+    <div>
+      <div class="step-hero">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <span class="tag tag-accent" id="cl2"></span>
+          <span class="meta" id="cs2"></span>
+        </div>
+        <div class="step-text" id="ctt"></div>
+        <div class="step-detail" id="cdetail"></div>
+        <div id="fd"></div>
+      </div>
+
+      <div id="tb" class="card hidden" style="margin-top:14px;text-align:center">
+        <div class="eyebrow" id="tl2">倒计时</div>
+        <div class="timer-big" id="tn2">0:00</div>
+        <div class="progress-track"><div class="progress-fill" id="tb2"></div></div>
+        <div style="display:flex;gap:10px;justify-content:center;margin-top:12px">
+          <button class="btn btn-sm" id="bpp" onclick="tP()">暂停计时</button>
+          <button class="btn btn-sm" onclick="addMin()">+ 1 分钟</button>
+        </div>
+      </div>
+
+      <div style="display:flex;gap:10px;margin-top:14px">
+        <button class="btn" style="flex:1" onclick="cP()">← 上一步</button>
+        <button class="btn" style="flex:1" onclick="speakStep()">再说一遍</button>
+        <button class="btn btn-primary" style="flex:1.4" onclick="cN()">下一步 →</button>
+      </div>
+      <div class="meta" style="margin-top:8px;text-align:center">提示：支持键盘空格 / 蓝牙单键直接跳下一步；开“免手口令”可喊“下一步 / 暂停 / 再说一遍”</div>
+    </div>
+
+    <div class="card">
+      <div class="eyebrow">全部步骤</div>
+      <div id="csl" style="display:flex;flex-direction:column;gap:4px"></div>
+    </div>
+  </div>
 </div>
 
+<!-- 6. 完成页 -->
 <div class="page" id="pg-done">
-  <div style="padding:60px 20px;text-align:center"><div style="font-size:60px;margin-bottom:16px">🎉</div><p style="font-size:20px;color:#2ecc71;font-weight:bold;margin-bottom:8px">做好啦！</p><p style="font-size:18px;margin-bottom:30px" id="dn"></p><button class="b bp" style="padding:12px 32px;font-size:16px" onclick="goHome()">再做一个</button></div>
+  <div style="max-width:460px;margin:70px auto;text-align:center" class="card">
+    <div class="eyebrow">完成</div>
+    <div class="title-lg" id="dn" style="margin:8px 0 12px"></div>
+    <p style="font-size:14px;color:var(--ink-2);margin-bottom:24px">所有步骤已走完，趁热装盘。</p>
+    <button class="btn btn-primary btn-block" onclick="goHome()">返回食谱</button>
+  </div>
+</div>
+
+<!-- 演示称重控制条（仅本地预览模式启用） -->
+<div id="demo-bar" class="hidden">
+  <span style="opacity:.75">本地模拟秤</span>
+  <input type="range" id="demo-slider" min="0" max="400" step="0.5" value="0">
+  <span style="font-family:var(--mono);min-width:56px" id="demo-val">0.0g</span>
+  <button class="demo-pill" onclick="simHitTarget()">一键模拟到位</button>
+  <button class="demo-pill" onclick="simZero()">拿开清零</button>
 </div>
 `;
 
-// ── 归零 ──
-window.doTare=function(){fetch(API+'/tare').then(()=>{cw=0;}).catch(()=>{});};
+// ── 归零（硬件 + 软件双重去皮，杜绝负重抖动）──
+window.doTare = function(){
+  softOffset = rawW;
+  tareFreezeUntil = Date.now() + 900;
+  autoHoldStart = 0;
+  autoAdvancedLock = false;
+  if(!DEMO){
+    fetch(API + '/tare').then(()=>{
+      // 硬件归零完成后，ESP32 读数归 0，同步重置 softOffset
+      setTimeout(()=>{ softOffset = 0; }, 750);
+    }).catch(()=>{});
+  }
+  updateLiveViews();
+};
 
-// ── 加载菜谱 ──
+// ── 浮动并行计时器（例如白脱奶静置 5 分钟）──
+window.startFloatTimer = function(label, sec){
+  const existing = floatTimers.find(t=>t.label===label && !t.done);
+  if(existing) return;
+  floatTimers.push({id:Date.now(), label, left:sec, total:sec, done:false});
+  beep('ok');
+  speak(label + '已开始计时');
+  renderFloatTimers();
+};
+window.removeFloatTimer = function(id){
+  floatTimers = floatTimers.filter(t=>t.id!==id);
+  renderFloatTimers();
+};
+function renderFloatTimers(){
+  const el = $('float-timers');
+  if(!floatTimers.length){ el.innerHTML = ''; return; }
+  el.innerHTML = floatTimers.map(t=>`
+    <div class="ft-chip ${t.done?'done':''}">
+      <span>${t.label}</span>
+      <span class="ft-time">${t.done ? '时间到' : fmtTime(t.left)}</span>
+      <button class="ft-x" onclick="removeFloatTimer(${t.id})">×</button>
+    </div>
+  `).join('');
+}
+setInterval(()=>{
+  let changed = false;
+  floatTimers.forEach(t=>{
+    if(!t.done){
+      t.left--;
+      changed = true;
+      if(t.left <= 0){
+        t.left = 0; t.done = true;
+        beep('done');
+        speak(t.label + '时间到了');
+      }
+    }
+  });
+  if(changed) renderFloatTimers();
+}, 1000);
+
+// ── 称重轮询 / 本地模拟 ──
+if(DEMO){
+  $('demo-bar').classList.remove('hidden');
+  $('demo-slider').addEventListener('input', e=>{
+    rawW = parseFloat(e.target.value) || 0;
+    $('demo-val').textContent = rawW.toFixed(1) + 'g';
+    updateLiveViews();
+  });
+  scaleOnline = true;
+}
+window.simHitTarget = function(){
+  if($('pg-main').classList.contains('active') && R){
+    rawW = softOffset + R.base.amount;
+  } else if($('pg-s').classList.contains('active') && R && bowlReady){
+    const item = bowls[bi].items[ii];
+    rawW = softOffset + calcVal(item);
+  }
+  $('demo-slider').value = Math.min(400, rawW);
+  $('demo-val').textContent = rawW.toFixed(1) + 'g';
+  updateLiveViews();
+};
+window.simZero = function(){
+  rawW = 0; softOffset = 0;
+  $('demo-slider').value = 0;
+  $('demo-val').textContent = '0.0g';
+  updateLiveViews();
+};
+
+function updateLiveViews(){
+  const w = currentW();
+  if($('w0')) $('w0').innerHTML = w.toFixed(1) + '<span class="weight-unit">g</span>';
+  if($('pg-main').classList.contains('active')) updMain();
+  if($('pg-s').classList.contains('active') && bowlReady) updWeigh();
+}
+
+async function poll(){
+  if(!DEMO){
+    try{
+      const r = await fetch(API + '/w');
+      const j = await r.json();
+      rawW = j.w;
+      scaleOnline = true;
+    }catch(e){
+      scaleOnline = false;
+    }
+  }
+  const dot = $('conn-dot'), txt = $('conn-txt');
+  if(dot && txt){
+    dot.className = 'dot' + (scaleOnline ? ' online' : '');
+    txt.textContent = DEMO ? '本地演示模式' : (scaleOnline ? '电子秤已连接' : '等待电子秤连接');
+  }
+  updateLiveViews();
+  setTimeout(poll, 350);
+}
+
+// ── 1. 首页 ──
+window.goHome = function(){
+  R = null; tmrR = false;
+  show('pg-home');
+  $('ver').textContent = '我的食谱 · 共 ' + recipes.length + ' 道';
+  $('rl').innerHTML = recipes.map((r, i)=>`
+    <div class="recipe-item ${i===0?'featured':''}" onclick="startR(${i})">
+      <div>
+        <div style="font-weight:600;font-size:16px">${r.name}</div>
+        <div style="font-size:13px;color:var(--ink-2);margin-top:3px">${r.subtitle || (r.base.name + ' ' + r.base.amount + r.base.unit + ' · ' + r.cook.length + ' 步')}</div>
+      </div>
+      <span class="tag ${i===0?'tag-accent':''}">${r.tag || (r.bowls ? r.bowls.length + ' 碗分称' : '常规')}</span>
+    </div>
+  `).join('');
+};
+
+window.startR = function(i){
+  R = recipes[i];
+  bowls = normalizeBowls(R);
+  bw = 0; bi = 0; ii = 0; bowlReady = false; prepChecks = {};
+  goPrep();
+};
+
+// ── 2. 备料门禁页 ──
+window.goPrep = function(){
+  show('pg-prep');
+  $('pt').textContent = R.name;
+  $('pt-sub').textContent = R.subtitle || ('主料参考 ' + R.base.name + ' ' + R.base.amount + R.base.unit);
+
+  let wHtml = '';
+  if(R.warns && R.warns.length){
+    wHtml = R.warns.map(t=>`<div class="notice">${t}</div>`).join('');
+  }
+  $('pw').innerHTML = wHtml;
+
+  let left = '';
+  if(R.vessels && R.vessels.length){
+    left += `<div class="card" style="margin-bottom:14px"><div class="eyebrow">先摆出这 ${R.vessels.length} 只碗</div><ul class="check-list">`
+      + R.vessels.map((v,idx)=>checkItem('v'+idx, `<strong>${v.name}</strong> — <span style="color:var(--ink-2)">${v.use}</span>`)).join('')
+      + `</ul></div>`;
+  }
+  if(R.tools && R.tools.length){
+    left += `<div class="card"><div class="eyebrow">器具与锅具</div><ul class="check-list">`
+      + R.tools.map((t,idx)=>checkItem('t'+idx, t)).join('')
+      + `</ul></div>`;
+  }
+  $('prep-left').innerHTML = left;
+
+  let right = '';
+  if(R.ingredients && R.ingredients.length){
+    right += `<div class="card"><div class="eyebrow">食材全部拿出台面</div><ul class="check-list">`
+      + R.ingredients.map((g,idx)=>checkItem('g'+idx, g)).join('')
+      + `</ul></div>`;
+  }
+  $('prep-right').innerHTML = right;
+  updatePrepCount();
+};
+
+function checkItem(key, html){
+  const ck = prepChecks[key] ? 'checked' : '';
+  return `<li class="check-row ${ck}" data-ck="${key}" onclick="toggleCheck('${key}', this)">
+    <span class="check-box">${ck?'✓':''}</span><span>${html}</span>
+  </li>`;
+}
+window.toggleCheck = function(key, el){
+  prepChecks[key] = !prepChecks[key];
+  el.classList.toggle('checked', prepChecks[key]);
+  el.querySelector('.check-box').textContent = prepChecks[key] ? '✓' : '';
+  updatePrepCount();
+};
+function updatePrepCount(){
+  const all = document.querySelectorAll('#pg-prep [data-ck]').length;
+  const done = Object.values(prepChecks).filter(Boolean).length;
+  $('prep-count').textContent = '已备齐 ' + done + ' / ' + all;
+}
+
+// ── 3. 称主料页 ──
+window.goMain = function(){
+  show('pg-main');
+  $('mh-tag').textContent = '主料 · ' + (R.base.vessel || '主容器');
+  $('mh-title').textContent = '放入 ' + R.base.name;
+  $('mh-sub').textContent = R.base.hint || ('参考量 ' + R.base.amount + R.base.unit + '，放多放少都会自动重算整份配方');
+  updMain();
+  speakMain();
+};
+window.speakMain = function(){
+  speak('把' + (R.base.vessel || '碗') + '放上秤归零，倒入' + R.base.name + '，参考量' + R.base.amount + R.base.unit);
+};
+window.useDefaultBase = function(){
+  bw = R.base.amount;
+  goBowls();
+};
+
+function updMain(){
+  const w = currentW();
+  $('wm').innerHTML = w.toFixed(1) + '<span class="weight-unit">g</span>';
+  const refW = w > 5 ? w : R.base.amount;
+  if(w > 5){
+    bw = w;
+    $('ms').textContent = '已检测到 ' + w.toFixed(1) + 'g，右侧已按此比例重算';
+    $('ms').className = 'status-text ok';
+  } else {
+    bw = 0;
+    $('ms').textContent = '等待放入主料（下方暂按参考量 ' + R.base.amount + R.base.unit + ' 预览）';
+    $('ms').className = 'status-text';
+  }
+
+  if(R.yield){
+    const est = Math.max(1, Math.round(R.yield.baseCount * (refW / R.base.amount) * 10) / 10);
+    $('yield-badge').textContent = '预计约 ' + est + ' ' + R.yield.unit;
+  } else {
+    $('yield-badge').textContent = refW.toFixed(0) + R.base.unit + ' 基准';
+  }
+
+  let html = '';
+  bowls.forEach((b, idx)=>{
+    html += `<div style="margin-bottom:12px"><div style="font-size:12px;font-weight:600;color:var(--ink-2);margin-bottom:4px">${idx+1}. ${b.name}</div>`;
+    b.items.forEach(item=>{
+      const v = roundNice(refW * item.r);
+      html += `<div style="display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px dashed var(--line);font-size:14px">
+        <span>${item.name}${item.note?'<span style="color:var(--ink-3);font-size:12px"> · '+item.note+'</span>':''}</span>
+        <span style="font-family:var(--mono);font-weight:600">${v} ${item.unit}</span>
+      </div>`;
+    });
+    html += `</div>`;
+  });
+  $('ml').innerHTML = html;
+}
+
+// ── 4. 分碗称量页 ──
+window.goBowls = function(){
+  if(bw <= 5) bw = R.base.amount;
+  bi = 0; ii = 0; bowlReady = false;
+  show('pg-s');
+  renderBowlGate();
+};
+
+function renderBowlTabs(){
+  $('bowl-tabs').innerHTML = bowls.map((b, idx)=>{
+    const cls = idx < bi ? 'done' : idx === bi ? 'active' : '';
+    return `<button class="bowl-tab ${cls}" onclick="jumpBowl(${idx})">${idx<bi?'✓ ':''}${b.name}</button>`;
+  }).join('');
+}
+window.jumpBowl = function(idx){
+  bi = idx; ii = 0; bowlReady = false;
+  renderBowlGate();
+};
+
+function renderBowlGate(){
+  const b = bowls[bi];
+  $('sp').textContent = '分碗称量 · ' + b.name;
+  renderBowlTabs();
+  $('vessel-gate-wrap').classList.remove('hidden');
+  $('weigh-wrap').classList.add('hidden');
+  $('vg-tag').textContent = b.stepTag || ('碗 ' + (bi+1) + ' / ' + bowls.length);
+  $('vg-name').textContent = '请放上：' + b.name;
+  $('vg-inst').textContent = b.instruction || '放上容器后点击下方按钮归零开始';
+  $('vg-preview').innerHTML = b.items.map(it=>`
+    <div style="display:flex;justify-content:space-between;padding:4px 0;font-size:14px">
+      <span>${it.name}</span>
+      <span style="font-family:var(--mono);font-weight:600">${calcVal(it)} ${it.unit}</span>
+    </div>
+  `).join('');
+  speak('请放上' + b.name + '，放好后点归零开始');
+}
+
+window.confirmVessel = function(){
+  bowlReady = true;
+  ii = 0;
+  $('vessel-gate-wrap').classList.add('hidden');
+  $('weigh-wrap').classList.remove('hidden');
+  doTare();
+  renderCurItem();
+};
+
+function renderCurItem(){
+  const b = bowls[bi], item = b.items[ii];
+  const val = calcVal(item);
+  autoHoldStart = 0;
+  autoAdvancedLock = false;
+
+  $('cur-bowl-label').textContent = b.name + ' · 第 ' + (ii+1) + ' / ' + b.items.length + ' 项';
+  $('cur-item-name').textContent = '加入 ' + item.name;
+  $('cur-item-note').textContent = item.note || '';
+  $('wst').innerHTML = `目标 <strong>${val.toFixed(1)} ${item.unit}</strong>`;
+
+  $('item-pills').innerHTML = b.items.map((it, idx)=>{
+    const cls = idx < ii ? 'done' : idx === ii ? 'active' : '';
+    return `<span class="pill ${cls}" onclick="jumpItem(${idx})">${idx<ii?'✓ ':''}${it.name} ${calcVal(it)}${it.unit}</span>`;
+  }).join('');
+
+  // 如果这一碗有后续动作（如白脱奶静置），展示便捷触发按钮
+  const box = $('bowl-after-box');
+  if(b.afterAction){
+    box.innerHTML = `<div style="background:var(--bg);padding:12px 14px;border-radius:10px;font-size:13px">
+      <div style="font-weight:600;margin-bottom:4px">本碗称完后</div>
+      <div style="color:var(--ink-2)">${b.afterAction.text}</div>
+      ${b.afterAction.timer ? `<button class="btn btn-sm btn-accent" style="margin-top:8px" onclick="startFloatTimer('${b.afterAction.timerLabel}', ${b.afterAction.timer})">启动 ${Math.round(b.afterAction.timer/60)} 分钟并行计时</button>` : ''}
+    </div>`;
+  } else {
+    box.innerHTML = '';
+  }
+
+  const isLastOfBowl = ii === b.items.length - 1;
+  const isLastBowl = bi === bowls.length - 1;
+  $('bsn').textContent = isLastOfBowl
+    ? (isLastBowl ? '全部称完，去开火 →' : '本碗完成，换下一碗 →')
+    : '好了，自动归零下一项 →';
+
+  speakCurItem();
+  updWeigh();
+}
+
+window.jumpItem = function(idx){
+  ii = idx;
+  doTare();
+  renderCurItem();
+};
+
+window.speakCurItem = function(){
+  const item = bowls[bi].items[ii];
+  speak('加入' + item.name + '，' + calcVal(item) + (item.unit==='ml'?'毫升':'克'));
+};
+
+function updWeigh(){
+  const b = bowls[bi];
+  if(!b || ii >= b.items.length) return;
+  const item = b.items[ii];
+  const target = calcVal(item);
+  const w = currentW();
+
+  $('ws2').innerHTML = w.toFixed(1) + '<span class="weight-unit">g</span>';
+  const pct = target > 0 ? Math.min(Math.max(w / target * 100, 0), 100) : 0;
+  const tol = Math.max(target * 0.05, 0.5); // 兼容旧秤 0.5g 步进
+  const ok = w > 0 && Math.abs(w - target) <= tol;
+  const over = w > target + tol;
+
+  const card = $('scale-card'), bar = $('sb'), st = $('wss');
+  bar.style.width = pct + '%';
+  card.className = 'scale-panel' + (ok ? ' is-ok' : over ? ' is-over' : '');
+
+  if(ok){
+    bar.style.background = 'var(--ok)';
+    st.className = 'status-text ok';
+    if(autoAdvance && !item.small){
+      if(!autoHoldStart) autoHoldStart = Date.now();
+      const held = Date.now() - autoHoldStart;
+      const remain = Math.max(0, (1800 - held)/1000).toFixed(1);
+      st.textContent = '已到位 · ' + remain + 's 后自动归零进入下一项';
+      if(held >= 1800 && !autoAdvancedLock){
+        autoAdvancedLock = true;
+        beep('done');
+        nextItem();
+      }
+    } else {
+      st.textContent = '已到位，点右侧按钮继续';
+    }
+  } else if(over){
+    autoHoldStart = 0;
+    bar.style.background = 'var(--warn)';
+    st.className = 'status-text over';
+    st.textContent = '略多 ' + (w - target).toFixed(1) + ' ' + item.unit;
+  } else {
+    autoHoldStart = 0;
+    bar.style.background = 'var(--accent)';
+    st.className = 'status-text';
+    st.textContent = w <= 0
+      ? (item.small ? '小克重可按平勺放入后直接点“好了”' : '等待倒入，还差 ' + target.toFixed(1) + ' ' + item.unit)
+      : '还差 ' + (target - w).toFixed(1) + ' ' + item.unit;
+  }
+}
+
+window.toggleAuto = function(){
+  autoAdvance = !autoAdvance;
+  $('sw-auto').classList.toggle('on', autoAdvance);
+};
+
+window.nextItem = function(){
+  const b = bowls[bi];
+  if(ii < b.items.length - 1){
+    ii++;
+    doTare(); // 同碗连续称，自动归零
+    renderCurItem();
+  } else {
+    // 若该碗有静置计时，顺手自动帮用户启动并行计时！
+    if(b.afterAction && b.afterAction.timer){
+      startFloatTimer(b.afterAction.timerLabel, b.afterAction.timer);
+    }
+    if(bi < bowls.length - 1){
+      bi++; ii = 0; bowlReady = false;
+      renderBowlGate();
+    } else {
+      goCook();
+    }
+  }
+};
+
+// ── 5. 开火指挥页 ──
+window.goCook = function(){
+  ci = 0; paused = false; tmrR = false;
+  show('pg-cook');
+  startCookStep();
+};
+
+function startCookStep(){
+  const s = R.cook[ci];
+  $('cp2').textContent = R.name + ' · 第 ' + (ci+1) + ' / ' + R.cook.length + ' 步';
+  $('cb2').style.width = ((ci+1) / R.cook.length * 100) + '%';
+  $('cl2').textContent = s.label || ('STEP ' + (ci+1));
+  $('cs2').textContent = '第 ' + (ci+1) + ' 步';
+  $('ctt').textContent = s.text;
+  $('cdetail').textContent = s.detail || '';
+  $('fd').innerHTML = renderVisual(s.visual, s.fire);
+
+  if(s.timer > 0){
+    $('tb').classList.remove('hidden');
+    $('tl2').textContent = s.label || '本步计时';
+    tmr = s.timer; tmrT = s.timer; tmrR = false; paused = false;
+    $('bpp').textContent = '暂停计时';
+    $('tn2').textContent = fmtTime(tmr);
+    $('tn2').className = 'timer-big';
+    $('tb2').style.width = '100%';
+    setTimeout(()=>{ if(!paused && $('pg-cook').classList.contains('active')){ tmrR = true; tickCook(); } }, 2200);
+  } else {
+    $('tb').classList.add('hidden');
+    tmrR = false;
+  }
+
+  $('csl').innerHTML = R.cook.map((x, idx)=>{
+    const cls = idx < ci ? 'done' : idx === ci ? 'active' : '';
+    return `<div class="step-row ${cls}" onclick="jC(${idx})">
+      <span class="step-num">${idx<ci?'✓':(idx+1)}</span>
+      <span>${x.text}</span>
+    </div>`;
+  }).join('');
+
+  speak(s.speak || s.text);
+}
+
+function tickCook(){
+  if(!tmrR || paused) return;
+  if(tmr > 0){
+    tmr--;
+    $('tn2').textContent = fmtTime(tmr);
+    $('tb2').style.width = (tmr / tmrT * 100) + '%';
+    $('tn2').className = 'timer-big' + (tmr <= 10 ? ' urgent' : '');
+    if(tmr === 5){
+      beep('warn');
+      if(ci < R.cook.length - 1) speak('还有5秒，准备下一步');
+    }
+    setTimeout(tickCook, 1000);
+  } else {
+    tmrR = false;
+    beep('done');
+    if(ci < R.cook.length - 1){ ci++; startCookStep(); }
+    else finishCook();
+  }
+}
+
+function finishCook(){
+  tmrR = false;
+  speak(R.name + '做好了，开吃吧');
+  $('dn').textContent = R.name;
+  show('pg-done');
+}
+
+window.speakStep = function(){ if(R && R.cook[ci]) speak(R.cook[ci].speak || R.cook[ci].text); };
+window.cN = function(){ tmrR = false; if(ci < R.cook.length - 1){ ci++; startCookStep(); } else finishCook(); };
+window.cP = function(){ if(ci > 0){ tmrR = false; ci--; startCookStep(); } };
+window.jC = function(i){ tmrR = false; ci = i; startCookStep(); };
+window.tP = function(){
+  paused = !paused;
+  $('bpp').textContent = paused ? '继续计时' : '暂停计时';
+  if(!paused && tmr > 0){ tmrR = true; tickCook(); }
+};
+window.addMin = function(){
+  tmr += 60; tmrT = Math.max(tmrT, tmr);
+  $('tn2').textContent = fmtTime(tmr);
+  $('tb2').style.width = (tmr / tmrT * 100) + '%';
+};
+
+// ── 免手短口令 + 蓝牙单键 / 键盘支持 ──
+window.toggleVoice = function(){
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if(!SR){ alert('当前浏览器不支持语音识别，可用蓝牙单键或空格键翻步'); return; }
+  voiceOn = !voiceOn;
+  $('btn-voice').textContent = voiceOn ? '免手口令：开' : '免手口令：关';
+  $('btn-voice').classList.toggle('btn-ok', voiceOn);
+  if(voiceOn){
+    recognition = new SR();
+    recognition.lang = 'zh-CN';
+    recognition.continuous = true;
+    recognition.interimResults = false;
+    recognition.onresult = e => {
+      const txt = e.results[e.results.length - 1][0].transcript;
+      if(/下一|好了|继续走/.test(txt)) cN();
+      else if(/上一|回去/.test(txt)) cP();
+      else if(/暂停|停一下/.test(txt)){ if(!paused) tP(); }
+      else if(/继续|开始/.test(txt)){ if(paused) tP(); }
+      else if(/再说|重播|听不清/.test(txt)) speakStep();
+      else if(/加一分钟|多一分/.test(txt)) addMin();
+    };
+    recognition.onend = () => { if(voiceOn) try{ recognition.start(); }catch(e){} };
+    try{ recognition.start(); }catch(e){}
+  } else if(recognition){
+    try{ recognition.stop(); }catch(e){}
+  }
+};
+
+document.addEventListener('keydown', e => {
+  if(!$('pg-cook').classList.contains('active')) return;
+  if(e.code === 'Space' || e.code === 'ArrowRight' || e.code === 'Enter'){ e.preventDefault(); cN(); }
+  else if(e.code === 'ArrowLeft'){ e.preventDefault(); cP(); }
+});
+
+// ── 启动加载 ──
 async function loadRecipes(){
-  try{const r=await fetch(RECIPE_URL+'?t='+Date.now());recipes=await r.json();}
-  catch(e){recipes=[{name:'酱油鸡丁',icon:'🍗',base:{name:'鸡胸肉',amount:300,unit:'g'},warns:['冷冻鸡肉提前2小时解冻'],ingredients:['鸡胸肉（切丁）','姜（切丝）','蒜（切末）'],tools:['砧板和刀','腌肉碗','调料碗','炒锅'],seasonings:[{name:'生抽',r:.05,unit:'ml'},{name:'料酒',r:.033,unit:'ml'},{name:'淀粉',r:.02,unit:'g'},{name:'蚝油',r:.033,unit:'ml'},{name:'白糖',r:.01,unit:'g'}],cook:[{text:'腌料倒入鸡丁抓匀',fire:'off',timer:900,label:'腌制',speak:'把腌料倒进鸡丁碗抓匀，腌15分钟。'},{text:'中火热锅倒油',fire:'medium',timer:20,label:'热油',speak:'开中火，倒油，等微微冒烟。'},{text:'放姜蒜爆香',fire:'medium',timer:15,label:'爆香',speak:'放入姜蒜翻炒。'},{text:'鸡丁大火翻炒',fire:'large',timer:120,label:'炒鸡丁',speak:'鸡丁倒进去大火快炒到变白。'},{text:'倒酱汁中火翻炒',fire:'medium',timer:30,label:'收汁',speak:'酱汁倒进去中火翻匀。'},{text:'关火出锅',fire:'off',timer:0,label:'',speak:'关火盛盘，做好了！'}]}];}
+  try{
+    const r = await fetch(RECIPE_URL + '?t=' + Date.now());
+    recipes = await r.json();
+  }catch(e){
+    recipes = [];
+  }
   goHome();
 }
 
-// ── 称重轮询 ──
-async function poll(){
-  try{const r=await fetch(API+'/w');const j=await r.json();cw=j.w;}catch(e){}
-  if($('w0'))$('w0').innerHTML=cw.toFixed(1)+'<span style="font-size:18px;color:#888">g</span>';
-  if($('pg-main')&&$('pg-main').classList.contains('active'))updM();
-  if($('pg-s')&&$('pg-s').classList.contains('active'))updS();
-  setTimeout(poll,400);
-}
-
-// ── 首页 ──
-window.goHome=function(){R=null;show('pg-home');$('ver').textContent=recipes.length+'道菜谱';
-  let h='';recipes.forEach((r,i)=>{h+='<div class="c" style="cursor:pointer" onclick="startR('+i+')"><div style="display:flex;align-items:center;gap:10px"><span style="font-size:24px">'+(r.icon||'🍳')+'</span><div><div style="font-weight:bold">'+r.name+'</div><div style="color:#888;font-size:13px">'+r.base.name+' '+r.base.amount+r.base.unit+' · '+r.cook.length+'步</div></div></div></div>';});
-  $('rl').innerHTML=h;};
-window.startR=function(i){R=recipes[i];goPrep();};
-
-// ── 备料 ──
-window.goPrep=function(){show('pg-prep');$('pt').textContent=(R.icon||'🍳')+' '+R.name;
-  let w='';if(R.warns&&R.warns.length)R.warns.forEach(t=>{w+='<div class="warn"><p style="color:#ffd166;font-size:14px">⚠️ '+t+'</p></div>';});$('pw').innerHTML=w;
-  let h='';
-  if(R.ingredients&&R.ingredients.length){h+='<div class="c" style="cursor:default"><p style="font-size:13px;color:#888;margin-bottom:8px">🥩 食材</p>';R.ingredients.forEach(i=>{h+='<p style="font-size:14px;padding:3px 0">○ '+i+'</p>';});h+='</div>';}
-  if(R.seasonings&&R.seasonings.length){h+='<div class="c" style="cursor:default"><p style="font-size:13px;color:#888;margin-bottom:8px">🧂 调料</p>';R.seasonings.forEach(s=>{h+='<p style="font-size:14px;padding:3px 0">○ '+s.name+'</p>';});h+='</div>';}
-  if(R.tools&&R.tools.length){h+='<div class="c" style="cursor:default"><p style="font-size:13px;color:#888;margin-bottom:8px">🔧 工具</p>';R.tools.forEach(t=>{h+='<p style="font-size:14px;padding:3px 0">○ '+t+'</p>';});h+='</div>';}
-  h+='<div class="c" style="cursor:default;background:#0a0a1a"><p style="font-size:13px;color:#888">💡 全部摆在手边再开始</p></div>';
-  $('pl').innerHTML=h;};
-
-// ── 称主料 ──
-window.goMain=function(){show('pg-main');bw=0;$('mh').textContent='把'+R.base.name+'放在秤上（参考量 '+R.base.amount+R.base.unit+'）';$('mc').classList.add('hidden');speak('把碗放在秤上，装入'+R.base.name);};
-function updM(){$('wm').innerHTML=cw.toFixed(1)+'<span style="font-size:18px;color:#888">g</span>';
-  if(cw>5){bw=cw;$('ms').textContent='检测到 '+cw.toFixed(1)+R.base.unit;
-    let h='<p style="font-size:12px;color:#888;margin-bottom:8px">按 '+cw.toFixed(1)+R.base.unit+' 换算</p>';
-    R.seasonings.forEach(s=>{h+='<div style="display:flex;justify-content:space-between;padding:3px 0"><span style="font-size:14px">'+s.name+'</span><span style="color:#ffd166;font-family:monospace">'+(Math.round(cw*s.r*10)/10)+' '+s.unit+'</span></div>';});
-    $('ml').innerHTML=h;$('mc').classList.remove('hidden');
-  }else{$('ms').textContent='等待放入...';$('mc').classList.add('hidden');}}
-
-// ── 称调料 ──
-window.goS=function(){si=0;show('pg-s');updSS();};
-function gc(){return R.seasonings.map(s=>({...s,val:Math.round(bw*s.r*10)/10}));}
-window.sSpk=function(){const s=gc()[si];return'添加'+s.name+'，'+s.val+s.unit;};
-function updSS(){const items=gc(),s=items[si];$('sp').textContent='调料 '+(si+1)+'/'+items.length;
-  let h='<p style="color:#ffd166;font-weight:bold;margin-bottom:4px">🧂 调料 '+(si+1)+'/'+items.length+'</p><p style="font-size:18px">请添加 <span style="color:#ff6b35;font-weight:bold">'+s.name+'</span></p>';
-  h+='<div style="margin-top:6px;display:flex;gap:4px;flex-wrap:wrap">';items.forEach((g,i)=>{h+='<span style="display:inline-block;font-size:12px;padding:2px 8px;border-radius:10px;background:'+(i===si?'#ff6b35':'#2d2d44')+';color:'+(i===si?'#1a1a2e':(i<si?'#2ecc71':'#888'))+'">'+(i<si?'✓ ':'')+g.name+'</span>';});h+='</div>';
-  $('si2').innerHTML=h;$('wst').textContent='/ '+s.val.toFixed(1)+' '+s.unit;speak(sSpk());}
-function updS(){const items=gc();if(si>=items.length)return;const s=items[si];
-  $('ws2').innerHTML=cw.toFixed(1)+'<span style="font-size:18px;color:#888">g</span>';
-  const pct=Math.min(cw/s.val*100,100),close=Math.abs(cw-s.val)<=Math.max(s.val*.03,.3)&&cw>0,over=cw>s.val*1.05,color=close?'#2ecc71':over?'#ff4500':'#ffd166';
-  $('sb').style.width=pct+'%';$('sb').style.background=color;$('wss').style.color=color;
-  $('wss').textContent=cw===0?'等待放入...':close?'✓ 到了！':over?'多了！':'还差 '+(s.val-cw).toFixed(1)+' '+s.unit;
-}
-window.sN=function(){if(si<gc().length-1){si++;updSS();}else{show('pg-cook');ci=0;startC();}};
-
-// ── 做饭 ──
-function mkF(l){if(l==='off')return'<span style="font-size:12px;color:#555">无需开火</span>';const c={small:['#ff8c42','#ffd166'],medium:['#ff4500','#ff6b35'],large:['#cc0000','#ff4500']},h={small:[10,16,12],medium:[16,24,18],large:[24,36,30]},ft={small:'小火（电磁炉3-4）',medium:'中火（电磁炉5-6）',large:'大火（电磁炉8-9）'};const cc=c[l]||c.medium,hh=h[l]||h.medium;let s='<div style="display:flex;align-items:center;gap:8px"><div class="fire">';hh.forEach((v,i)=>{s+='<div class="fl" style="height:'+v+'px;background:'+cc[i%cc.length]+'"></div>';});s+='</div><span style="font-size:13px;color:#ffd166">'+(ft[l]||'')+'</span></div>';return s;}
-
-function startC(){const s=R.cook[ci];
-  $('cp2').textContent=(ci+1)+'/'+R.cook.length;$('cb2').style.width=(ci/R.cook.length*100)+'%';
-  $('fd').innerHTML=mkF(s.fire);$('cl2').textContent='STEP '+(ci+1);$('ctt').textContent=s.text;$('cs2').textContent='';
-  if(s.timer>0){$('tb').classList.remove('hidden');$('tl2').textContent=s.label;tmr=s.timer;tmrT=s.timer;tmrR=false;$('tn2').textContent=fmt(s.timer);$('tb2').style.width='100%';}else $('tb').classList.add('hidden');
-  let sl='';R.cook.forEach((x,i)=>{sl+='<div style="padding:5px 10px;border-radius:4px;display:flex;align-items:center;gap:8px;font-size:13px;color:'+(i===ci?'#e8e8e8':'#666')+';background:'+(i===ci?'#2d2d44':'transparent')+';opacity:'+(i<ci?'.4':'1')+';cursor:pointer" onclick="jC('+i+')"><span style="color:'+(i<ci?'#2ecc71':i===ci?'#ff6b35':'#555')+'">'+(i<ci?'✓':(i+1))+'</span><span>'+x.text.substring(0,24)+'</span></div>';});
-  $('csl').innerHTML=sl;speak(s.speak);
-  if(s.timer>0)setTimeout(()=>{if(!paused){tmrR=true;runT();}},2500);}
-
-function runT(){if(!tmrR||paused)return;if(tmr>0){tmr--;$('tn2').textContent=fmt(tmr);$('tb2').style.width=(tmr/tmrT*100)+'%';$('tn2').style.color=tmr<=10?'#ff4500':'#ffd166';setTimeout(runT,1000);}
-  else{tmrR=false;if(ci<R.cook.length-1){ci++;startC();}else{speak('做好了，开吃吧！');$('dn').textContent=(R.icon||'🍳')+' '+R.name;show('pg-done');}}}
-
-window.speakStep=function(){if(R&&R.cook[ci])speak(R.cook[ci].speak);};
-window.cN=function(){tmrR=false;if(ci<R.cook.length-1){ci++;startC();}else{speak('做好了，开吃吧！');$('dn').textContent=(R.icon||'🍳')+' '+R.name;show('pg-done');}};
-window.cP=function(){if(ci>0){tmrR=false;ci--;startC();}};
-window.jC=function(i){tmrR=false;ci=i;startC();};
-window.tP=function(){paused=!paused;$('bpp').textContent=paused?'▶ 继续':'⏸ 暂停';$('bpp').style.background=paused?'#ff6b35':'#2d2d44';if(!paused&&tmr>0){tmrR=true;runT();}};
-
-// ── 启动 ──
 loadRecipes();
 poll();
-
 })();
