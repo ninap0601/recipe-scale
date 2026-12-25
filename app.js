@@ -296,10 +296,14 @@ let recipes = [];
 let R = null;
 let bowls = [];       // 规范化后的分碗数组
 let bw = 0;           // 锁定后的主料克重
+let detectedBaseW = 0;// 最近一次在主料页称到的稳定克重（防先端走盆再点按钮时归零）
 let bi = 0;           // 当前碗索引
 let ii = 0;           // 当前碗内配料索引
 let bowlReady = false;// 当前碗是否已放上并归零
 let ci = 0;           // 当前做菜步索引
+let panBatch = 1;     // 当前第几锅（循环煎制用）
+let panPerBatch = 1;  // 每锅煎几个
+let panWaitingNext = false; // 是否处于“出锅→准备下一锅”等待点击跳回状态
 let tmr = 0, tmrT = 0, tmrR = false, paused = false;
 let rawW = 0;         // 秤上报的原始克重
 let softOffset = 0;   // 软件去皮偏移（避免旧秤归零延迟/负重）
@@ -355,8 +359,19 @@ function currentW(){
   return Math.abs(v) < 0.25 ? 0 : Math.round(v*10)/10;
 }
 function roundNice(v){
-  if(v < 10) return Math.round(v*2)/2; // 贴合旧秤 0.5g 步进
-  return Math.round(v*10)/10;
+  return Math.round(v*10)/10; // 匹配 v2.1 固件 0.1g 精度
+}
+
+function calcTotalYieldCount(){
+  if(!R || !R.yield) return 1;
+  const refW = bw > 0 ? bw : R.base.amount;
+  return Math.max(1, Math.round(R.yield.baseCount * (refW / R.base.amount)));
+}
+function calcTotalBatches(){
+  return Math.max(1, Math.ceil(calcTotalYieldCount() / Math.max(1, panPerBatch)));
+}
+function inBatchLoop(idx){
+  return Boolean(R && R.batchLoop && idx >= R.batchLoop.start && idx <= R.batchLoop.end);
 }
 
 // 将旧格式菜谱无缝兼容成 bowls 结构
@@ -473,8 +488,9 @@ document.body.innerHTML = `
       <div class="meta" id="mh-sub" style="margin-top:4px"></div>
       <div class="weight-readout" id="wm">0.0<span class="weight-unit">g</span></div>
       <div class="status-text" id="ms">把容器放上秤归零后倒入主料</div>
+      <div id="min-warn" class="notice hidden" style="text-align:left;margin-top:14px;margin-bottom:0"></div>
       <div style="display:flex;gap:10px;justify-content:center;margin-top:18px;flex-wrap:wrap">
-        <button class="btn" onclick="doTare()">放好容器 · 归零</button>
+        <button class="btn" onclick="resetMainWeight()">放好容器 · 归零</button>
         <button class="btn btn-ghost" onclick="useDefaultBase()">直接按参考量开始</button>
       </div>
     </div>
@@ -554,9 +570,29 @@ document.body.innerHTML = `
 
   <div class="progress-track" style="margin:0 0 18px"><div class="progress-fill" id="cb2" style="background:var(--ink)"></div></div>
 
+  <!-- 分锅循环控制条（仅带 batchLoop 的菜谱显示） -->
+  <div id="batch-bar" class="card hidden" style="margin-bottom:16px;padding:12px 16px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+    <div>
+      <span class="tag tag-accent" id="batch-badge">第 1 / 6 锅</span>
+      <span class="meta" id="batch-meta" style="margin-left:8px"></span>
+    </div>
+    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap" id="batch-per-opts"></div>
+  </div>
+
   <div class="grid-2 grid-cook">
     <div>
-      <div class="step-hero">
+      <!-- 锅间过渡卡：盛出当前锅 → 点一下直接跳回第一面 2:00 -->
+      <div id="batch-next-box" class="vessel-gate hidden" style="margin-bottom:14px">
+        <div class="eyebrow" id="bn-tag">本锅出锅</div>
+        <div class="title-lg" id="bn-title" style="margin-bottom:8px"></div>
+        <p style="font-size:14px;color:var(--ink-2);max-width:460px;margin:0 auto 20px" id="bn-detail"></p>
+        <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap">
+          <button class="btn btn-accent" style="min-width:230px;height:48px;font-size:15px" id="bn-go" onclick="startNextBatch()">下一锅已下锅，跳回 2:00 →</button>
+          <button class="btn" style="height:48px" onclick="finishBatchEarly()">面糊用完了，直接装盘</button>
+        </div>
+      </div>
+
+      <div class="step-hero" id="step-hero-box">
         <div style="display:flex;justify-content:space-between;align-items:center">
           <span class="tag tag-accent" id="cl2"></span>
           <span class="meta" id="cs2"></span>
@@ -740,7 +776,8 @@ window.goHome = function(){
 window.startR = function(i){
   R = recipes[i];
   bowls = normalizeBowls(R);
-  bw = 0; bi = 0; ii = 0; bowlReady = false; prepChecks = {};
+  bw = 0; detectedBaseW = 0; bi = 0; ii = 0; bowlReady = false; prepChecks = {};
+  panBatch = 1; panPerBatch = (R.batchLoop && R.batchLoop.defaultPerPan) || 1; panWaitingNext = false;
   goPrep();
 };
 
@@ -806,26 +843,69 @@ window.goMain = function(){
   updMain();
   speakMain();
 };
+window.resetMainWeight = function(){
+  detectedBaseW = 0;
+  bw = 0;
+  doTare();
+  updMain();
+};
 window.speakMain = function(){
-  speak('把' + (R.base.vessel || '碗') + '放上秤归零，倒入' + R.base.name + '，参考量' + R.base.amount + R.base.unit);
+  const minNote = R.base.minAmount ? ('，最低建议' + R.base.minAmount + R.base.unit) : '';
+  speak('把' + (R.base.vessel || '碗') + '放上秤归零，倒入' + R.base.name + '，参考量' + R.base.amount + R.base.unit + minNote);
 };
 window.useDefaultBase = function(){
   bw = R.base.amount;
+  detectedBaseW = R.base.amount;
   goBowls();
 };
 
 function updMain(){
   const w = currentW();
   $('wm').innerHTML = w.toFixed(1) + '<span class="weight-unit">g</span>';
-  const refW = w > 5 ? w : R.base.amount;
   if(w > 5){
-    bw = w;
-    $('ms').textContent = '已检测到 ' + w.toFixed(1) + 'g，右侧已按此比例重算';
-    $('ms').className = 'status-text ok';
+    detectedBaseW = w;
+  }
+  const activeW = w > 5 ? w : detectedBaseW;
+  const refW = activeW > 5 ? activeW : R.base.amount;
+  bw = activeW > 5 ? activeW : 0;
+
+  const minAmt = R.base.minAmount || 0;
+  const belowMin = activeW > 5 && minAmt > 0 && activeW < minAmt;
+  const warnEl = $('min-warn');
+
+  if(activeW > 5){
+    if(w <= 5){
+      $('ms').textContent = '已记住刚才称的 ' + activeW.toFixed(1) + 'g（端走盆也不会丢失），右侧已按此比例重算';
+    } else {
+      $('ms').textContent = '已检测到 ' + activeW.toFixed(1) + 'g，右侧已按此比例实时重算';
+    }
+    $('ms').className = 'status-text ' + (belowMin ? 'over' : 'ok');
   } else {
-    bw = 0;
     $('ms').textContent = '等待放入主料（下方暂按参考量 ' + R.base.amount + R.base.unit + ' 预览）';
     $('ms').className = 'status-text';
+  }
+
+  if(belowMin){
+    const needMore = (minAmt - activeW).toFixed(1);
+    let extra = '';
+    if(R.discrete && R.discrete.length){
+      const d = R.discrete[0];
+      const eggG = Math.round((d.gramEach || 50) * (activeW / d.perBase));
+      extra = `；若坚持按 ${activeW.toFixed(1)}g 做，请把${d.name}打散只取约 <strong>${eggG}g</strong> 蛋液`;
+    }
+    warnEl.innerHTML = `<strong>当前 ${activeW.toFixed(1)}g 低于最低起做量（${minAmt}${R.base.unit}）</strong><br>${R.base.minReason || ''}。建议再补 <strong>${needMore}${R.base.unit}</strong> ${R.base.name}${extra}。`;
+    warnEl.classList.remove('hidden');
+  } else {
+    warnEl.classList.add('hidden');
+  }
+
+  const lockBtn = $('btn-lock-main');
+  if(activeW > 5){
+    lockBtn.textContent = belowMin
+      ? `仍按 ${activeW.toFixed(1)}g 锁定（低于 ${minAmt}g 需拆蛋液）→`
+      : `锁定 ${activeW.toFixed(1)}${R.base.unit}，开始分碗称量 →`;
+  } else {
+    lockBtn.textContent = `按参考量 ${R.base.amount}${R.base.unit} 开始分碗称量 →`;
   }
 
   if(R.yield){
@@ -836,6 +916,24 @@ function updMain(){
   }
 
   let html = '';
+  if(R.discrete && R.discrete.length){
+    html += `<div style="margin-bottom:12px;padding:8px 10px;border-radius:8px;background:var(--bg)"><div style="font-size:12px;font-weight:600;color:var(--ink-2);margin-bottom:4px">不可拆分食材（按当前 ${refW.toFixed(1)}${R.base.unit} 匹配）</div>`;
+    R.discrete.forEach(d=>{
+      const ratio = refW / d.perBase;
+      let valTxt = '';
+      if(d.minBase && refW < d.minBase){
+        valTxt = `约 ${Math.round((d.gramEach||50)*ratio)}g 蛋液（不足1整${d.unit}）`;
+      } else {
+        const cnt = Math.max(1, Math.round(ratio));
+        valTxt = `${cnt} ${d.unit}（整${d.unit}）`;
+      }
+      html += `<div style="display:flex;justify-content:space-between;gap:8px;font-size:14px">
+        <span>${d.name}<span style="color:var(--ink-3);font-size:12px"> · ${d.note||''}</span></span>
+        <span style="font-family:var(--mono);font-weight:600;white-space:nowrap">${valTxt}</span>
+      </div>`;
+    });
+    html += `</div>`;
+  }
   bowls.forEach((b, idx)=>{
     html += `<div style="margin-bottom:12px"><div style="font-size:12px;font-weight:600;color:var(--ink-2);margin-bottom:4px">${idx+1}. ${b.name}</div>`;
     b.items.forEach(item=>{
@@ -852,7 +950,7 @@ function updMain(){
 
 // ── 4. 分碗称量页 ──
 window.goBowls = function(){
-  if(bw <= 5) bw = R.base.amount;
+  if(bw <= 5) bw = detectedBaseW > 5 ? detectedBaseW : R.base.amount;
   bi = 0; ii = 0; bowlReady = false;
   show('pg-s');
   renderBowlGate();
@@ -1021,15 +1119,97 @@ window.nextItem = function(){
 // ── 5. 开火指挥页 ──
 window.goCook = function(){
   ci = 0; paused = false; tmrR = false;
+  panBatch = 1;
+  panPerBatch = (R.batchLoop && R.batchLoop.defaultPerPan) || 1;
+  panWaitingNext = false;
   show('pg-cook');
   startCookStep();
 };
 
-function startCookStep(){
+function renderBatchBar(){
+  const bar = $('batch-bar');
+  if(!R || !R.batchLoop){
+    bar.classList.add('hidden');
+    return;
+  }
+  bar.classList.remove('hidden');
+  const totalCount = calcTotalYieldCount();
+  const totalBatches = calcTotalBatches();
+  if(panBatch > totalBatches) panBatch = totalBatches;
+  $('batch-badge').textContent = inBatchLoop(ci) || panWaitingNext
+    ? `第 ${panBatch} / ${totalBatches} 锅`
+    : `预计共 ${totalBatches} 锅`;
+  $('batch-meta').textContent = `按 ${(bw>0?bw:R.base.amount).toFixed(0)}${R.base.unit}${R.base.name} 估算约 ${totalCount} ${R.batchLoop.unit||'个'}`;
+  const opts = R.batchLoop.perPanOptions || [1,2,3];
+  $('batch-per-opts').innerHTML = `<span class="meta">每锅煎</span>` + opts.map(n=>`
+    <button class="bowl-tab ${panPerBatch===n?'active':''}" onclick="setPerBatch(${n})">${n} ${R.batchLoop.unit||'个'}</button>
+  `).join('');
+}
+
+window.setPerBatch = function(n){
+  panPerBatch = n;
+  renderBatchBar();
+  if(panWaitingNext) renderBatchNextCard();
+};
+
+function showBatchNextCard(){
+  panWaitingNext = true;
+  tmrR = false;
+  $('step-hero-box').classList.add('hidden');
+  $('tb').classList.add('hidden');
+  $('batch-next-box').classList.remove('hidden');
+  renderBatchBar();
+  renderBatchNextCard();
+  const bl = R.batchLoop;
+  const totalBatches = calcTotalBatches();
+  const spk = (bl.nextSpeak || '第{done}锅出锅，准备第{next}锅')
+    .replace('{done}', panBatch)
+    .replace('{total}', totalBatches)
+    .replace('{next}', panBatch + 1);
+  speak(spk);
+}
+
+function renderBatchNextCard(){
+  const bl = R.batchLoop;
+  const totalBatches = calcTotalBatches();
+  const firstT = R.cook[bl.start].timer || 120;
+  $('bn-tag').textContent = `第 ${panBatch} / ${totalBatches} 锅已完成`;
+  $('bn-title').textContent = (bl.nextTitle || '第 {done} / {total} 锅出锅 · 准备第 {next} 锅')
+    .replace('{done}', panBatch)
+    .replace('{total}', totalBatches)
+    .replace('{next}', panBatch + 1);
+  $('bn-detail').textContent = bl.nextDetail || '盛出后舀入下一锅面糊，点下方按钮直接跳回第一面重新计时。';
+  $('bn-go').textContent = `第 ${panBatch + 1} 锅已下锅，跳回 ${fmtTime(firstT)} 计时 →`;
+}
+
+window.startNextBatch = function(){
+  panWaitingNext = false;
+  panBatch++;
+  ci = R.batchLoop.start;
+  $('batch-next-box').classList.add('hidden');
+  $('step-hero-box').classList.remove('hidden');
+  startCookStep(true); // 立刻开始计时，不拖延
+};
+
+window.finishBatchEarly = function(){
+  panWaitingNext = false;
+  $('batch-next-box').classList.add('hidden');
+  $('step-hero-box').classList.remove('hidden');
+  ci = Math.min(R.cook.length - 1, R.batchLoop.end + 1);
+  startCookStep();
+};
+
+function startCookStep(immediateTimer){
+  panWaitingNext = false;
+  $('batch-next-box').classList.add('hidden');
+  $('step-hero-box').classList.remove('hidden');
+  renderBatchBar();
+
   const s = R.cook[ci];
-  $('cp2').textContent = R.name + ' · 第 ' + (ci+1) + ' / ' + R.cook.length + ' 步';
+  const batchPrefix = inBatchLoop(ci) ? `第 ${panBatch}/${calcTotalBatches()} 锅 · ` : '';
+  $('cp2').textContent = R.name + ' · ' + batchPrefix + '第 ' + (ci+1) + ' / ' + R.cook.length + ' 步';
   $('cb2').style.width = ((ci+1) / R.cook.length * 100) + '%';
-  $('cl2').textContent = s.label || ('STEP ' + (ci+1));
+  $('cl2').textContent = batchPrefix + (s.label || ('STEP ' + (ci+1)));
   $('cs2').textContent = '第 ' + (ci+1) + ' 步';
   $('ctt').textContent = s.text;
   $('cdetail').textContent = s.detail || '';
@@ -1037,13 +1217,20 @@ function startCookStep(){
 
   if(s.timer > 0){
     $('tb').classList.remove('hidden');
-    $('tl2').textContent = s.label || '本步计时';
+    $('tl2').textContent = batchPrefix + (s.label || '本步计时');
     tmr = s.timer; tmrT = s.timer; tmrR = false; paused = false;
     $('bpp').textContent = '暂停计时';
     $('tn2').textContent = fmtTime(tmr);
     $('tn2').className = 'timer-big';
     $('tb2').style.width = '100%';
-    setTimeout(()=>{ if(!paused && $('pg-cook').classList.contains('active')){ tmrR = true; tickCook(); } }, 2200);
+    const delayMs = immediateTimer ? 200 : 2000;
+    const stepToken = ci + '-' + panBatch + '-' + Date.now();
+    window._curStepToken = stepToken;
+    setTimeout(()=>{
+      if(window._curStepToken === stepToken && !paused && !panWaitingNext && $('pg-cook').classList.contains('active')){
+        tmrR = true; tickCook();
+      }
+    }, delayMs);
   } else {
     $('tb').classList.add('hidden');
     tmrR = false;
@@ -1051,17 +1238,36 @@ function startCookStep(){
 
   $('csl').innerHTML = R.cook.map((x, idx)=>{
     const cls = idx < ci ? 'done' : idx === ci ? 'active' : '';
+    const loopTag = inBatchLoop(idx) ? ' ↻' : '';
     return `<div class="step-row ${cls}" onclick="jC(${idx})">
       <span class="step-num">${idx<ci?'✓':(idx+1)}</span>
-      <span>${x.text}</span>
+      <span>${x.text}${loopTag}</span>
     </div>`;
   }).join('');
 
-  speak(s.speak || s.text);
+  speak(batchPrefix + (s.speak || s.text));
+}
+
+function advanceCook(){
+  tmrR = false;
+  if(panWaitingNext){
+    startNextBatch();
+    return;
+  }
+  if(R.batchLoop && ci === R.batchLoop.end && panBatch < calcTotalBatches()){
+    showBatchNextCard();
+    return;
+  }
+  if(ci < R.cook.length - 1){
+    ci++;
+    startCookStep();
+  } else {
+    finishCook();
+  }
 }
 
 function tickCook(){
-  if(!tmrR || paused) return;
+  if(!tmrR || paused || panWaitingNext) return;
   if(tmr > 0){
     tmr--;
     $('tn2').textContent = fmtTime(tmr);
@@ -1069,28 +1275,54 @@ function tickCook(){
     $('tn2').className = 'timer-big' + (tmr <= 10 ? ' urgent' : '');
     if(tmr === 5){
       beep('warn');
-      if(ci < R.cook.length - 1) speak('还有5秒，准备下一步');
+      if(R.batchLoop && ci === R.batchLoop.end){
+        speak(panBatch < calcTotalBatches() ? '还有5秒，准备出锅' : '还有5秒，最后一锅准备出锅');
+      } else if(ci < R.cook.length - 1){
+        speak('还有5秒，准备下一步');
+      }
     }
     setTimeout(tickCook, 1000);
   } else {
     tmrR = false;
     beep('done');
-    if(ci < R.cook.length - 1){ ci++; startCookStep(); }
-    else finishCook();
+    advanceCook();
   }
 }
 
 function finishCook(){
   tmrR = false;
+  panWaitingNext = false;
   speak(R.name + '做好了，开吃吧');
   $('dn').textContent = R.name;
   show('pg-done');
 }
 
-window.speakStep = function(){ if(R && R.cook[ci]) speak(R.cook[ci].speak || R.cook[ci].text); };
-window.cN = function(){ tmrR = false; if(ci < R.cook.length - 1){ ci++; startCookStep(); } else finishCook(); };
-window.cP = function(){ if(ci > 0){ tmrR = false; ci--; startCookStep(); } };
-window.jC = function(i){ tmrR = false; ci = i; startCookStep(); };
+window.speakStep = function(){
+  if(panWaitingNext){
+    const bl = R.batchLoop;
+    speak((bl.nextSpeak || '准备下一锅').replace('{done}', panBatch).replace('{next}', panBatch+1));
+    return;
+  }
+  if(R && R.cook[ci]) speak(R.cook[ci].speak || R.cook[ci].text);
+};
+window.cN = function(){ advanceCook(); };
+window.cP = function(){
+  tmrR = false;
+  if(panWaitingNext){
+    panWaitingNext = false;
+    ci = R.batchLoop.end;
+    startCookStep();
+    return;
+  }
+  if(R.batchLoop && ci === R.batchLoop.start && panBatch > 1){
+    panBatch--;
+    ci = R.batchLoop.end;
+    startCookStep();
+    return;
+  }
+  if(ci > 0){ ci--; startCookStep(); }
+};
+window.jC = function(i){ tmrR = false; panWaitingNext = false; ci = i; startCookStep(); };
 window.tP = function(){
   paused = !paused;
   $('bpp').textContent = paused ? '继续计时' : '暂停计时';
