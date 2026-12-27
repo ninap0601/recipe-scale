@@ -5,8 +5,9 @@
 
 (function(){
 const DEMO = Boolean(window.LOCAL_DEMO);
-const RECIPE_URL = DEMO
-  ? './recipes.json'
+const STANDALONE = Boolean(window.STANDALONE_MODE);
+const RECIPE_URL = (DEMO || STANDALONE)
+  ? (window.RECIPE_URL || './recipes.json')
   : (window.RECIPE_URL || 'https://ninap0601.github.io/recipe-scale/recipes.json');
 const API = window.SCALE_ORIGIN || '';
 
@@ -534,9 +535,14 @@ document.body.innerHTML = `
       <div class="meta" id="mh-sub" style="margin-top:4px"></div>
       <div class="weight-readout" id="wm">0.0<span class="weight-unit">g</span></div>
       <div class="status-text" id="ms">把容器放上秤归零后倒入主料</div>
+      <div style="margin-top:12px;display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap">
+        <span class="meta">用普通秤？手动输实称克重：</span>
+        <input id="manual-base-input" type="number" inputmode="decimal" step="1" placeholder="如 140" style="width:92px;height:36px;padding:0 10px;border:1px solid var(--line-strong);border-radius:8px;font-family:var(--mono);font-size:15px;text-align:center;background:#fff;color:var(--ink)" oninput="onManualBase(this.value)">
+        <span class="meta" id="manual-base-unit">g</span>
+      </div>
       <div id="min-warn" class="notice hidden" style="text-align:left;margin-top:14px;margin-bottom:0"></div>
       <div style="display:flex;gap:10px;justify-content:center;margin-top:18px;flex-wrap:wrap">
-        <button class="btn" onclick="resetMainWeight()">放好容器 · 归零</button>
+        <button class="btn" id="btn-main-tare" onclick="resetMainWeight()">放好容器 · 归零</button>
         <button class="btn btn-ghost" onclick="useDefaultBase()">直接按参考量开始</button>
       </div>
     </div>
@@ -750,15 +756,25 @@ setInterval(()=>{
 }, 1000);
 
 // ── 称重轮询 / 本地模拟 ──
-if(DEMO){
-  $('demo-bar').classList.remove('hidden');
-  $('demo-slider').addEventListener('input', e=>{
-    rawW = parseFloat(e.target.value) || 0;
-    $('demo-val').textContent = rawW.toFixed(1) + 'g';
-    updateLiveViews();
-  });
-  scaleOnline = true;
-}
+  if(DEMO){
+    $('demo-bar').classList.remove('hidden');
+    $('demo-slider').addEventListener('input', e=>{
+      rawW = parseFloat(e.target.value) || 0;
+      $('demo-val').textContent = rawW.toFixed(1) + 'g';
+      updateLiveViews();
+    });
+    scaleOnline = true;
+  }
+  if(STANDALONE){
+    const homeGrid = document.querySelector('#pg-home .grid-2');
+    if(homeGrid && homeGrid.firstElementChild){
+      homeGrid.firstElementChild.classList.add('hidden');
+      homeGrid.style.gridTemplateColumns = '1fr';
+    }
+    const dot = $('conn-dot'), txt = $('conn-txt');
+    if(dot) dot.className = 'dot online';
+    if(txt) txt.textContent = '独立食谱模式（配普通秤）';
+  }
 window.simHitTarget = function(){
   if($('pg-main').classList.contains('active') && R){
     rawW = softOffset + R.base.amount;
@@ -785,6 +801,7 @@ function updateLiveViews(){
 }
 
 async function poll(){
+  if(STANDALONE) return;
   if(!DEMO){
     try{
       const r = await fetch(API + '/w');
@@ -1060,13 +1077,31 @@ window.goMain = function(){
   $('mh-tag').textContent = '主料 · ' + (R.base.vessel || '主容器');
   $('mh-title').textContent = '放入 ' + R.base.name;
   $('mh-sub').textContent = R.base.hint || ('参考量 ' + R.base.amount + R.base.unit + '，放多放少都会自动重算整份配方');
+  if($('manual-base-input')){
+    $('manual-base-input').placeholder = String(R.base.amount);
+    $('manual-base-input').value = detectedBaseW > 5 ? String(detectedBaseW) : '';
+  }
+  if($('manual-base-unit')) $('manual-base-unit').textContent = R.base.unit || 'g';
+  if($('btn-main-tare')) $('btn-main-tare').classList.toggle('hidden', STANDALONE);
   renderVariantPicker('main-variants');
   updMain();
   speakMain();
 };
+window.onManualBase = function(val){
+  const n = parseFloat(val);
+  if(n > 5){
+    detectedBaseW = Math.round(n * 10) / 10;
+    bw = detectedBaseW;
+  } else {
+    detectedBaseW = 0;
+    bw = 0;
+  }
+  updMain();
+};
 window.resetMainWeight = function(){
   detectedBaseW = 0;
   bw = 0;
+  if($('manual-base-input')) $('manual-base-input').value = '';
   doTare();
   updMain();
 };
@@ -1081,14 +1116,14 @@ window.useDefaultBase = function(){
 };
 
 function updMain(){
-  const w = currentW();
-  $('wm').innerHTML = w.toFixed(1) + '<span class="weight-unit">g</span>';
+  const w = STANDALONE ? 0 : currentW();
   if(w > 5){
     detectedBaseW = w;
   }
   const activeW = w > 5 ? w : detectedBaseW;
   const refW = activeW > 5 ? activeW : R.base.amount;
   bw = activeW > 5 ? activeW : 0;
+  $('wm').innerHTML = (STANDALONE ? refW : w).toFixed(1) + '<span class="weight-unit">' + (R.base.unit || 'g') + '</span>';
 
   const minAmt = R.base.minAmount || 0;
   const belowMin = activeW > 5 && minAmt > 0 && activeW < minAmt;
@@ -1269,6 +1304,16 @@ function updWeigh(){
   if(!b || ii >= b.items.length) return;
   const item = b.items[ii];
   const target = calcVal(item);
+  if(STANDALONE){
+    $('ws2').innerHTML = target.toFixed(1) + '<span class="weight-unit">' + item.unit + '</span>';
+    $('wst').innerHTML = '用你的厨房秤称够上面克重，放好点右侧按钮';
+    $('sb').style.width = '100%';
+    $('sb').style.background = 'var(--ok)';
+    $('scale-card').className = 'scale-panel';
+    $('wss').className = 'status-text';
+    $('wss').textContent = item.note || '称好后点“好了，下一项”继续';
+    return;
+  }
   const w = currentW();
 
   $('ws2').innerHTML = w.toFixed(1) + '<span class="weight-unit">g</span>';
