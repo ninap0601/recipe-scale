@@ -293,7 +293,9 @@ document.head.appendChild(style);
 
 // ── 状态 ──
 let recipes = [];
-let R = null;
+let baseRecipe = null;// 原始食谱对象（含 variants）
+let vi = 0;           // 当前选中的版本档位索引
+let R = null;         // 合并当前 variant 后的生效食谱对象
 let bowls = [];       // 规范化后的分碗数组
 let bw = 0;           // 锁定后的主料克重
 let detectedBaseW = 0;// 最近一次在主料页称到的稳定克重（防先端走盆再点按钮时归零）
@@ -464,6 +466,7 @@ document.body.innerHTML = `
     </div>
     <span class="meta" id="prep-count">0 / 0</span>
   </div>
+  <div id="prep-variants" class="card hidden" style="margin-bottom:16px"></div>
   <div id="pw"></div>
   <div class="grid-2">
     <div id="prep-left"></div>
@@ -496,6 +499,7 @@ document.body.innerHTML = `
     </div>
     <div>
       <div class="card">
+        <div id="main-variants" class="hidden" style="margin-bottom:14px;padding-bottom:12px;border-bottom:1px solid var(--line)"></div>
         <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:12px">
           <div class="eyebrow" style="margin:0">按当前重量自动换算</div>
           <span class="tag tag-accent" id="yield-badge"></span>
@@ -773,11 +777,64 @@ window.goHome = function(){
   `).join('');
 };
 
-window.startR = function(i){
-  R = recipes[i];
+function applyVariant(idx){
+  if(!baseRecipe) return;
+  if(baseRecipe.variants && baseRecipe.variants.length){
+    vi = Math.max(0, Math.min(idx, baseRecipe.variants.length - 1));
+    const v = baseRecipe.variants[vi];
+    R = Object.assign({}, baseRecipe, v);
+    R.name = baseRecipe.name;
+    R.subtitle = v.desc || v.label || baseRecipe.subtitle;
+    R.base = Object.assign({}, baseRecipe.base, v.base || {});
+    R.discrete = v.discrete || baseRecipe.discrete;
+    R.tools = v.tools || baseRecipe.tools;
+  } else {
+    vi = 0;
+    R = baseRecipe;
+  }
   bowls = normalizeBowls(R);
+  panPerBatch = (R.batchLoop && R.batchLoop.defaultPerPan) || 1;
+}
+
+function renderVariantPicker(containerId){
+  const el = $(containerId);
+  if(!el) return;
+  if(!baseRecipe || !baseRecipe.variants || !baseRecipe.variants.length){
+    el.classList.add('hidden');
+    el.innerHTML = '';
+    return;
+  }
+  el.classList.remove('hidden');
+  const cur = baseRecipe.variants[vi];
+  el.innerHTML = `
+    <div class="eyebrow" style="margin-bottom:8px">选择做法档位（配料与步骤同步切换）</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:6px">
+      ${baseRecipe.variants.map((v, idx)=>`
+        <button class="bowl-tab ${idx===vi?'active':''}" style="padding:7px 14px;font-size:13px" onclick="selectVariant(${idx})">${v.label}</button>
+      `).join('')}
+    </div>
+    ${cur && cur.desc ? `<div class="meta">${cur.desc}</div>` : ''}
+  `;
+}
+
+window.selectVariant = function(idx){
+  applyVariant(idx);
+  bi = 0; ii = 0; bowlReady = false;
+  if($('pg-prep').classList.contains('active')){
+    prepChecks = {};
+    goPrep();
+  } else if($('pg-main').classList.contains('active')){
+    renderVariantPicker('main-variants');
+    updMain();
+  }
+};
+
+window.startR = function(i){
+  baseRecipe = recipes[i];
+  vi = 0;
+  applyVariant(0);
   bw = 0; detectedBaseW = 0; bi = 0; ii = 0; bowlReady = false; prepChecks = {};
-  panBatch = 1; panPerBatch = (R.batchLoop && R.batchLoop.defaultPerPan) || 1; panWaitingNext = false;
+  panBatch = 1; panWaitingNext = false;
   goPrep();
 };
 
@@ -786,6 +843,7 @@ window.goPrep = function(){
   show('pg-prep');
   $('pt').textContent = R.name;
   $('pt-sub').textContent = R.subtitle || ('主料参考 ' + R.base.name + ' ' + R.base.amount + R.base.unit);
+  renderVariantPicker('prep-variants');
 
   let wHtml = '';
   if(R.warns && R.warns.length){
@@ -840,6 +898,7 @@ window.goMain = function(){
   $('mh-tag').textContent = '主料 · ' + (R.base.vessel || '主容器');
   $('mh-title').textContent = '放入 ' + R.base.name;
   $('mh-sub').textContent = R.base.hint || ('参考量 ' + R.base.amount + R.base.unit + '，放多放少都会自动重算整份配方');
+  renderVariantPicker('main-variants');
   updMain();
   speakMain();
 };
