@@ -518,6 +518,7 @@ document.body.innerHTML = `
   </div>
   <div style="margin-top:20px;display:flex;gap:12px;flex-wrap:wrap">
     <button class="btn btn-primary btn-block" style="flex:1;min-width:220px" onclick="goMain()">东西都摆齐了，去称主料 →</button>
+    <button class="btn" style="height:48px;padding:0 18px" onclick="goCookDirect()">直接进备餐与做菜步骤 →</button>
   </div>
 </div>
 
@@ -1382,6 +1383,11 @@ window.nextItem = function(){
   }
 };
 
+window.goCookDirect = function(){
+  if(bw <= 5) bw = detectedBaseW > 5 ? detectedBaseW : R.base.amount;
+  goCook();
+};
+
 // ── 5. 开火指挥页 ──
 window.goCook = function(){
   ci = 0; paused = false; tmrR = false;
@@ -1479,7 +1485,15 @@ function startCookStep(immediateTimer){
   $('cs2').textContent = '第 ' + (ci+1) + ' 步';
   $('ctt').textContent = s.text;
   $('cdetail').textContent = s.detail || '';
-  $('fd').innerHTML = renderVisual(s.visual, s.fire);
+  let visualHtml = renderVisual(s.visual, s.fire);
+  if(s.floatTimer && s.floatTimer.sec){
+    const mins = Math.round(s.floatTimer.sec / 60);
+    visualHtml += `<div style="margin-top:12px;padding:12px 14px;border-radius:10px;background:var(--accent-soft);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+      <div style="font-size:13px;color:var(--ink)"><strong>并行计时：</strong>点右侧挂在页面顶部倒数 ${mins} 分钟，然后立刻点“下一步”去切菜备餐（点下一步也会自动启动）</div>
+      <button class="btn btn-sm btn-accent" onclick="startFloatTimer('${s.floatTimer.label}', ${s.floatTimer.sec})">挂起 ${mins} 分钟计时</button>
+    </div>`;
+  }
+  $('fd').innerHTML = visualHtml;
 
   if(s.timer > 0){
     $('tb').classList.remove('hidden');
@@ -1519,6 +1533,10 @@ function advanceCook(){
   if(panWaitingNext){
     startNextBatch();
     return;
+  }
+  const curS = R && R.cook && R.cook[ci];
+  if(curS && curS.floatTimer && curS.floatTimer.sec){
+    startFloatTimer(curS.floatTimer.label, curS.floatTimer.sec);
   }
   if(R.batchLoop && ci === R.batchLoop.end && panBatch < calcTotalBatches()){
     showBatchNextCard();
