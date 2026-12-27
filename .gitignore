@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+kitchen_state.json
+kitchen_state.json.tmp
+.DS_Store

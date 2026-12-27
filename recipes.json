@@ -922,7 +922,47 @@
         "label": "7 · 搅匀淋汁焗3分钟",
         "speak": "关火！先把豉油碗彻底搅匀防止蚝油沉底，沿着滚烫锅边淋一圈，摆上现焯青菜盖盖焗三分钟就可以开吃。"
       }
-    ]
+    ],
+    "prepMinutes": 15,
+    "cookMinutes": 18,
+    "appliances": [
+      "2L 带盖砂锅",
+      "不粘平底锅",
+      "小奶锅",
+      "微波炉"
+    ],
+    "leadTasks": [
+      {
+        "offsetMinutes": 1080,
+        "label": "前一晚（提前12–24h）",
+        "text": "从冷冻室取出冷冻牛肉 80g 移至冷藏室缓慢解冻（若当天急用：提前 60–90 分钟连袋浸没常温冷水，薄片 25–30 分钟）",
+        "zone": "冷冻室",
+        "robotAction": "fetch_and_thaw"
+      },
+      {
+        "offsetMinutes": 35,
+        "label": "开饭前 35 分钟",
+        "text": "淘洗 100g 米（丝苗米泡 25 分钟 / 粳米+白藜麦泡 15 分钟）；若用干香菇同步温水泡发",
+        "zone": "常温干货",
+        "robotAction": "soak_grain"
+      }
+    ],
+    "flavorModes": {
+      "light": {
+        "label": "清淡健康版（少油少盐）",
+        "oilScale": 0.85,
+        "saltScale": 0.85,
+        "sugarScale": 0.85,
+        "note": "默认清淡口径：少淋边油、生抽柔和、突出米香与食材本味"
+      },
+      "original": {
+        "label": "原汁原味版（茶餐厅浓香）",
+        "oilScale": 1.25,
+        "saltScale": 1.25,
+        "sugarScale": 1.15,
+        "note": "煲仔华店里标准重香口径：豉油更浓郁、锅边油更足"
+      }
+    }
   },
   {
     "name": "树莓百香果蓝莓果酱",
@@ -1382,11 +1422,42 @@
           }
         ]
       }
-    ]
+    ],
+    "prepMinutes": 5,
+    "cookMinutes": 12,
+    "appliances": [
+      "不粘平底锅",
+      "小奶锅"
+    ],
+    "leadTasks": [
+      {
+        "offsetMinutes": 15,
+        "label": "开始前 15 分钟",
+        "text": "放一个小冷盘进冰箱冷藏/冷冻（出锅前滴一滴测出胶）；密封罐烫洗控干无水",
+        "zone": "冷藏室",
+        "robotAction": "chill_plate"
+      }
+    ],
+    "flavorModes": {
+      "light": {
+        "label": "清淡健康版（少糖突出果酸）",
+        "oilScale": 1.0,
+        "saltScale": 1.0,
+        "sugarScale": 0.8,
+        "note": "糖量再压低约 20%，配无糖酸奶刚刚好"
+      },
+      "original": {
+        "label": "原汁原味版（标准酸甜）",
+        "oilScale": 1.0,
+        "saltScale": 1.0,
+        "sugarScale": 1.15,
+        "note": "甜度更饱满，适合抹面包/松饼"
+      }
+    }
   },
   {
     "name": "百香果蓝莓树莓酱坚果酸奶碗",
-    "category": "饮品与酸奶",
+    "category": "饮品与健康零食",
     "subtitle": "2 分钟高蛋白健康加餐 · 酸奶 + 百香果 + 鲜蓝莓 + 自制树莓酱 + 核桃碧根果",
     "tag": "健康零食 · 零开火",
     "yield": {
@@ -1492,7 +1563,27 @@
         "label": "摆盘开吃",
         "speak": "酸奶铺底，舀入树莓果酱，摆上鲜蓝莓、百香果和掰碎的核桃碧根果就可以开吃了。"
       }
-    ]
+    ],
+    "prepMinutes": 3,
+    "cookMinutes": 0,
+    "appliances": [],
+    "leadTasks": [],
+    "flavorModes": {
+      "light": {
+        "label": "清淡健康版（控坚果控甜）",
+        "oilScale": 1.0,
+        "saltScale": 1.0,
+        "sugarScale": 0.85,
+        "note": "原味坚果 15–18g、树莓酱 1 勺，高蛋白低负担"
+      },
+      "original": {
+        "label": "原汁原味版（丰盛加料）",
+        "oilScale": 1.0,
+        "saltScale": 1.0,
+        "sugarScale": 1.25,
+        "note": "多加半勺树莓酱与坚果，风味更浓郁"
+      }
+    }
   },
   {
     "name": "20分钟苹果醋脆腌小菜",
@@ -1601,7 +1692,35 @@
         "label": "冷藏20分钟",
         "speak": "放进冰箱冷藏二十分钟就能吃了，又脆又解腻。"
       }
-    ]
+    ],
+    "prepMinutes": 5,
+    "cookMinutes": 0,
+    "appliances": [],
+    "leadTasks": [
+      {
+        "offsetMinutes": 25,
+        "label": "开饭前 25 分钟",
+        "text": "切片拌入苹果醋糖盐进冰箱冷藏腌渍 20 分钟，上桌刚好冰脆解腻",
+        "zone": "冷藏室",
+        "robotAction": "chill_pickle"
+      }
+    ],
+    "flavorModes": {
+      "light": {
+        "label": "清淡健康版（低糖低盐爽口）",
+        "oilScale": 1.0,
+        "saltScale": 0.85,
+        "sugarScale": 0.8,
+        "note": "更清爽脆口，突出果醋清香"
+      },
+      "original": {
+        "label": "原汁原味版（酸甜开胃）",
+        "oilScale": 1.0,
+        "saltScale": 1.0,
+        "sugarScale": 1.15,
+        "note": "酸甜味更鲜明"
+      }
+    }
   },
   {
     "name": "万能苹果醋油醋汁",
@@ -1699,11 +1818,31 @@
         "label": "摇匀乳化",
         "speak": "加几圈现磨黑胡椒，拧紧瓶盖用力摇十五秒，变成微稠乳化状就能直接拌菜了。"
       }
-    ]
+    ],
+    "prepMinutes": 3,
+    "cookMinutes": 0,
+    "appliances": [],
+    "leadTasks": [],
+    "flavorModes": {
+      "light": {
+        "label": "清淡健康版（减油清爽 1:1.5）",
+        "oilScale": 0.75,
+        "saltScale": 0.85,
+        "sugarScale": 0.8,
+        "note": "山茶油比例从 2 倍降到 1.5 倍，拌沙拉和白灼菜更轻盈不油"
+      },
+      "original": {
+        "label": "原汁原味版（经典 1:2 乳化）",
+        "oilScale": 1.0,
+        "saltScale": 1.0,
+        "sugarScale": 1.0,
+        "note": "经典西式 1:2 油醋比例，更浓稠挂菜"
+      }
+    }
   },
   {
     "name": "树莓苹果醋气泡水",
-    "category": "饮品与酸奶",
+    "category": "饮品与健康零食",
     "subtitle": "1 分钟低糖特饮 · 配煲仔饭/碳水餐前喝解腻稳血糖",
     "tag": "苹果醋 · 饮品",
     "yield": {
@@ -1786,7 +1925,27 @@
         "label": "出杯",
         "speak": "轻轻搅三圈保留气泡，放片薄荷叶就可以喝了。"
       }
-    ]
+    ],
+    "prepMinutes": 2,
+    "cookMinutes": 0,
+    "appliances": [],
+    "leadTasks": [],
+    "flavorModes": {
+      "light": {
+        "label": "清淡健康版（微甜果酸）",
+        "oilScale": 1.0,
+        "saltScale": 1.0,
+        "sugarScale": 0.8,
+        "note": "少果酱更清爽，餐前稳血糖"
+      },
+      "original": {
+        "label": "原汁原味版（浓郁果味汽水）",
+        "oilScale": 1.0,
+        "saltScale": 1.0,
+        "sugarScale": 1.2,
+        "note": "多加果酱，树莓百香果味更浓"
+      }
+    }
   },
   {
     "name": "美式松饼 · 低筋面粉版",
@@ -2046,11 +2205,42 @@
         "label": "全部出锅",
         "speak": "松饼全部煎完出锅啦，摆上水果淋枫糖浆趁热吃。"
       }
-    ]
+    ],
+    "prepMinutes": 10,
+    "cookMinutes": 15,
+    "appliances": [
+      "不粘平底锅",
+      "微波炉"
+    ],
+    "leadTasks": [
+      {
+        "offsetMinutes": 15,
+        "label": "开煎前 15 分钟",
+        "text": "全脂牛奶 + 苹果醋叮 15 秒静置 5 分钟做白脱奶；黄油叮 20 秒融化放温",
+        "zone": "冷藏室",
+        "robotAction": "prep_buttermilk"
+      }
+    ],
+    "flavorModes": {
+      "light": {
+        "label": "清淡健康版（减糖减油）",
+        "oilScale": 0.85,
+        "saltScale": 0.9,
+        "sugarScale": 0.8,
+        "note": "糖量减 20%、黄油微降、干纸彻底擦净锅底油光"
+      },
+      "original": {
+        "label": "原汁原味版（标准美式香甜）",
+        "oilScale": 1.05,
+        "saltScale": 1.0,
+        "sugarScale": 1.0,
+        "note": "标准甜香风味，出锅配水果枫糖浆"
+      }
+    }
   },
   {
     "name": "酱油鸡丁",
-    "category": "正餐",
+    "category": "配菜与硬菜",
     "icon": "🍗",
     "base": {
       "name": "鸡胸肉",
@@ -2141,11 +2331,48 @@
         "label": "",
         "speak": "关火，盛到盘子里，酱油鸡丁做好了！"
       }
-    ]
+    ],
+    "prepMinutes": 15,
+    "cookMinutes": 8,
+    "appliances": [
+      "不粘平底锅"
+    ],
+    "leadTasks": [
+      {
+        "offsetMinutes": 120,
+        "label": "提前 2 小时",
+        "text": "冷冻鸡胸肉取出冷水化冻或提前移冷藏解冻",
+        "zone": "冷冻室",
+        "robotAction": "fetch_and_thaw"
+      },
+      {
+        "offsetMinutes": 25,
+        "label": "开炒前 25 分钟",
+        "text": "鸡丁抓匀腌料腌制 15 分钟",
+        "zone": "冷藏室",
+        "robotAction": "marinate"
+      }
+    ],
+    "flavorModes": {
+      "light": {
+        "label": "清淡健康版（少油少盐）",
+        "oilScale": 0.75,
+        "saltScale": 0.8,
+        "sugarScale": 0.8,
+        "note": "薄油滑炒、酱油减 20%，高蛋白减脂友好"
+      },
+      "original": {
+        "label": "原汁原味版（下饭酱香）",
+        "oilScale": 1.0,
+        "saltScale": 1.0,
+        "sugarScale": 1.0,
+        "note": "标准酱香下饭口"
+      }
+    }
   },
   {
     "name": "自制酸奶",
-    "category": "饮品与酸奶",
+    "category": "饮品与健康零食",
     "icon": "🥛",
     "base": {
       "name": "纯牛奶",
@@ -2198,7 +2425,35 @@
         "label": "",
         "speak": "发酵好放冰箱冷藏2小时再吃。"
       }
-    ]
+    ],
+    "prepMinutes": 5,
+    "cookMinutes": 540,
+    "appliances": [],
+    "leadTasks": [
+      {
+        "offsetMinutes": 600,
+        "label": "提前 10 小时（睡前做）",
+        "text": "纯牛奶加发酵剂入酸奶机发酵 8–10 小时，次日冷藏 2 小时即可吃",
+        "zone": "冷藏室",
+        "robotAction": "ferment_yogurt"
+      }
+    ],
+    "flavorModes": {
+      "light": {
+        "label": "清淡健康版（0 糖原味）",
+        "oilScale": 1.0,
+        "saltScale": 1.0,
+        "sugarScale": 1.0,
+        "note": "纯无糖，吃时再配树莓酱/百香果/坚果"
+      },
+      "original": {
+        "label": "原汁原味版（0 糖原味）",
+        "oilScale": 1.0,
+        "saltScale": 1.0,
+        "sugarScale": 1.0,
+        "note": "纯无糖原味基底"
+      }
+    }
   },
   {
     "name": "一人份小面包",
@@ -2302,11 +2557,41 @@
         "label": "烘烤",
         "speak": "放进烤箱，180度烤15到18分钟，表面金黄就好。"
       }
-    ]
+    ],
+    "prepMinutes": 25,
+    "cookMinutes": 110,
+    "appliances": [
+      "烤箱"
+    ],
+    "leadTasks": [
+      {
+        "offsetMinutes": 40,
+        "label": "揉面前 40 分钟",
+        "text": "黄油取出切小块室温软化",
+        "zone": "冷藏室",
+        "robotAction": "soften_butter"
+      }
+    ],
+    "flavorModes": {
+      "light": {
+        "label": "清淡健康版（低糖低油）",
+        "oilScale": 0.8,
+        "saltScale": 0.9,
+        "sugarScale": 0.75,
+        "note": "糖油各减 20–25%，麦香更突出"
+      },
+      "original": {
+        "label": "原汁原味版（松软奶香）",
+        "oilScale": 1.0,
+        "saltScale": 1.0,
+        "sugarScale": 1.0,
+        "note": "经典奶香软面包"
+      }
+    }
   },
   {
     "name": "小鸡炖蘑菇",
-    "category": "正餐",
+    "category": "配菜与硬菜",
     "icon": "🍄",
     "base": {
       "name": "鸡肉",
@@ -2390,11 +2675,41 @@
         "label": "",
         "speak": "关火盛出，小鸡炖蘑菇做好了！"
       }
-    ]
+    ],
+    "prepMinutes": 15,
+    "cookMinutes": 48,
+    "appliances": [
+      "2L 带盖砂锅"
+    ],
+    "leadTasks": [
+      {
+        "offsetMinutes": 60,
+        "label": "提前 1 小时",
+        "text": "若用干榛蘑/干香菇提前温水泡发洗净；鸡块解冻",
+        "zone": "常温干货",
+        "robotAction": "soak_mushroom"
+      }
+    ],
+    "flavorModes": {
+      "light": {
+        "label": "清淡健康版（少油少酱）",
+        "oilScale": 0.75,
+        "saltScale": 0.8,
+        "sugarScale": 0.8,
+        "note": "少炒油、少老抽，突出鸡汤菌菇鲜甜"
+      },
+      "original": {
+        "label": "原汁原味版（东北浓香）",
+        "oilScale": 1.0,
+        "saltScale": 1.0,
+        "sugarScale": 1.0,
+        "note": "标准酱香浓郁炖煮"
+      }
+    }
   },
   {
     "name": "广东白切鸡",
-    "category": "正餐",
+    "category": "配菜与硬菜",
     "icon": "🐔",
     "base": {
       "name": "三黄鸡",
@@ -2467,11 +2782,41 @@
         "label": "斩件",
         "speak": "鸡从冰水里捞出来，表面抹薄薄一层油，放10分钟。然后用快刀斩成小块，摆盘，配上姜葱蘸料就可以吃了。"
       }
-    ]
+    ],
+    "prepMinutes": 15,
+    "cookMinutes": 55,
+    "appliances": [
+      "大汤锅"
+    ],
+    "leadTasks": [
+      {
+        "offsetMinutes": 60,
+        "label": "提前 1 小时",
+        "text": "整鸡取出回温，并提前准备一大盆半冰半水（冰水浴让鸡皮Q弹）",
+        "zone": "冷藏室",
+        "robotAction": "prep_ice_bath"
+      }
+    ],
+    "flavorModes": {
+      "light": {
+        "label": "清淡健康版（少油姜葱蓉）",
+        "oilScale": 0.7,
+        "saltScale": 0.85,
+        "sugarScale": 1.0,
+        "note": "姜葱蘸料用油减 30%，清甜鲜嫩"
+      },
+      "original": {
+        "label": "原汁原味版（地道广式油香）",
+        "oilScale": 1.0,
+        "saltScale": 1.0,
+        "sugarScale": 1.0,
+        "note": "标准热花生油激香姜葱蓉"
+      }
+    }
   },
   {
     "name": "东北锅包肉",
-    "category": "正餐",
+    "category": "配菜与硬菜",
     "icon": "🥩",
     "base": {
       "name": "猪里脊",
@@ -2564,11 +2909,41 @@
         "label": "",
         "speak": "锅包肉做好了，一定要趁热吃，凉了就不脆了！"
       }
-    ]
+    ],
+    "prepMinutes": 15,
+    "cookMinutes": 12,
+    "appliances": [
+      "不粘平底锅"
+    ],
+    "leadTasks": [
+      {
+        "offsetMinutes": 30,
+        "label": "开炸前 30 分钟",
+        "text": "猪里脊半冻状态最容易切 3mm 薄片；土豆淀粉加水静置 10 分钟醒糊",
+        "zone": "冷冻室",
+        "robotAction": "prep_batter"
+      }
+    ],
+    "flavorModes": {
+      "light": {
+        "label": "清淡健康版（减糖少醋微酸甜）",
+        "oilScale": 0.85,
+        "saltScale": 0.9,
+        "sugarScale": 0.8,
+        "note": "糖醋汁略降糖，不齁甜"
+      },
+      "original": {
+        "label": "原汁原味版（正宗焦脆酸甜）",
+        "oilScale": 1.0,
+        "saltScale": 1.0,
+        "sugarScale": 1.0,
+        "note": "标准 1:1 糖醋脆壳"
+      }
+    }
   },
   {
     "name": "葱姜炒帝王蟹",
-    "category": "正餐",
+    "category": "配菜与硬菜",
     "icon": "🦀",
     "base": {
       "name": "帝王蟹",
@@ -2662,11 +3037,41 @@
         "label": "",
         "speak": "关火盛出，葱姜炒帝王蟹做好了，趁热吃！"
       }
-    ]
+    ],
+    "prepMinutes": 15,
+    "cookMinutes": 8,
+    "appliances": [
+      "不粘平底锅"
+    ],
+    "leadTasks": [
+      {
+        "offsetMinutes": 720,
+        "label": "前一晚（提前 12h）",
+        "text": "冷冻帝王蟹移至冷藏室缓慢解冻过夜",
+        "zone": "冷冻室",
+        "robotAction": "fetch_and_thaw"
+      }
+    ],
+    "flavorModes": {
+      "light": {
+        "label": "清淡健康版（少油提鲜）",
+        "oilScale": 0.75,
+        "saltScale": 0.85,
+        "sugarScale": 1.0,
+        "note": "少油快煎保留蟹肉清甜"
+      },
+      "original": {
+        "label": "原汁原味版（酒楼过油浓香）",
+        "oilScale": 1.0,
+        "saltScale": 1.0,
+        "sugarScale": 1.0,
+        "note": "传统过油葱姜浓香"
+      }
+    }
   },
   {
     "name": "古法酸梅汤",
-    "category": "饮品与酸奶",
+    "category": "饮品与健康零食",
     "icon": "🥤",
     "base": {
       "name": "水",
@@ -2755,6 +3160,36 @@
         "label": "加桂花",
         "speak": "等汤凉到不烫手了，撒一小撮干桂花进去，搅一下。桂花千万别煮，煮了就没香味了。然后放冰箱冷藏至少4个小时，冰冰凉凉的最好喝。"
       }
-    ]
+    ],
+    "prepMinutes": 5,
+    "cookMinutes": 60,
+    "appliances": [
+      "2L 带盖砂锅"
+    ],
+    "leadTasks": [
+      {
+        "offsetMinutes": 300,
+        "label": "喝前 5 小时",
+        "text": "干料冷水浸泡 30 分钟 → 慢熬 30 分钟 → 放凉撒桂花冷藏 4 小时",
+        "zone": "常温干货",
+        "robotAction": "brew_drink"
+      }
+    ],
+    "flavorModes": {
+      "light": {
+        "label": "清淡健康版（减糖 30%）",
+        "oilScale": 1.0,
+        "saltScale": 1.0,
+        "sugarScale": 0.7,
+        "note": "冰糖减 30%，生津解腻不甜腻"
+      },
+      "original": {
+        "label": "原汁原味版（传统酸甜）",
+        "oilScale": 1.0,
+        "saltScale": 1.0,
+        "sugarScale": 1.0,
+        "note": "标准传统冰糖酸甜比"
+      }
+    }
   }
 ]
