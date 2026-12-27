@@ -160,7 +160,39 @@ button{font-family:inherit;cursor:pointer;border:none;background:none;color:inhe
 .status-text.ok{color:var(--ok)}
 .status-text.over{color:var(--warn)}
 
-/* 菜谱列表 */
+/* 菜谱列表与筛选 */
+.search-wrap{
+  position:relative;margin-bottom:10px;
+}
+.search-input{
+  width:100%;height:42px;padding:0 38px 0 14px;
+  border-radius:10px;border:1px solid var(--line-strong);
+  background:var(--surface);color:var(--ink);font-size:14px;font-family:inherit;
+  outline:none;transition:border-color .15s;
+}
+.search-input:focus{border-color:var(--ink)}
+.search-clear{
+  position:absolute;right:8px;top:50%;transform:translateY(-50%);
+  width:26px;height:26px;border-radius:50%;
+  background:var(--surface-2);color:var(--ink-2);font-size:14px;
+  display:flex;align-items:center;justify-content:center;
+}
+.cat-tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+.cat-tab{
+  font-size:12px;padding:6px 12px;border-radius:99px;
+  border:1px solid var(--line);background:var(--surface);color:var(--ink-2);
+  transition:all .12s;
+}
+.cat-tab.active{background:var(--ink);border-color:var(--ink);color:#fff;font-weight:500}
+.quick-chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px;align-items:center}
+.q-chip{
+  font-size:12px;padding:3px 10px;border-radius:99px;
+  background:var(--surface-2);color:var(--ink-2);
+  border:1px solid transparent;transition:all .12s;
+}
+.q-chip:hover{border-color:var(--line-strong)}
+.q-chip.active{background:var(--accent-soft);color:var(--accent);border-color:var(--accent);font-weight:500}
+.match-note{font-size:12px;color:var(--ok);margin-top:6px}
 .recipe-grid{display:grid;grid-template-columns:1fr;gap:10px}
 @media (min-width:780px){.recipe-grid{grid-template-columns:1fr 1fr}}
 .recipe-item{
@@ -293,6 +325,8 @@ document.head.appendChild(style);
 
 // ── 状态 ──
 let recipes = [];
+let homeCat = '全部'; // 首页大类筛选
+let homeQuery = '';   // 首页食材/菜名搜索词
 let baseRecipe = null;// 原始食谱对象（含 variants）
 let vi = 0;           // 当前选中的版本档位索引
 let R = null;         // 合并当前 variant 后的生效食谱对象
@@ -450,7 +484,16 @@ document.body.innerHTML = `
       </div>
     </div>
     <div>
-      <div class="eyebrow" id="ver">食谱</div>
+      <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:10px">
+        <div class="eyebrow" id="ver" style="margin:0">食谱</div>
+        <span class="meta" id="filter-count"></span>
+      </div>
+      <div class="search-wrap">
+        <input id="recipe-search" class="search-input" type="search" placeholder="搜食材或菜名（如：苹果醋、牛肉、树莓、鸡蛋…）" oninput="onSearchInput(this.value)">
+        <button id="search-clear" class="search-clear hidden" onclick="clearSearch()">×</button>
+      </div>
+      <div class="quick-chips" id="quick-chips"></div>
+      <div class="cat-tabs" id="cat-tabs"></div>
       <div class="recipe-grid" id="rl"></div>
     </div>
   </div>
@@ -761,20 +804,139 @@ async function poll(){
   setTimeout(poll, 350);
 }
 
-// ── 1. 首页 ──
+// ── 1. 首页（大类筛选 + 按食材搜索）──
+const CAT_ORDER = ['全部', '主食', '正餐', '小菜与酱汁', '饮品与酸奶'];
+const QUICK_INGREDIENTS = ['苹果醋', '树莓', '牛肉', '腊肠', '鸡肉', '牛奶', '鸡蛋', '黄瓜'];
+
+function getRecipeCategory(r){
+  return r.category || '正餐';
+}
+
+function collectRecipeTerms(r){
+  const parts = [];
+  if(r.name) parts.push(r.name);
+  if(r.subtitle) parts.push(r.subtitle);
+  if(r.tag) parts.push(r.tag);
+  if(r.category) parts.push(r.category);
+  if(r.base && r.base.name) parts.push(r.base.name);
+  const addList = arr => { if(Array.isArray(arr)) arr.forEach(x=>parts.push(typeof x==='string'?x:(x&&x.name||''))); };
+  addList(r.ingredients);
+  addList(r.seasonings);
+  addList(r.discrete);
+  if(Array.isArray(r.bowls)){
+    r.bowls.forEach(b=>{ addList(b.items); });
+  }
+  if(Array.isArray(r.variants)){
+    r.variants.forEach(v=>{
+      if(v.label) parts.push(v.label);
+      if(v.desc) parts.push(v.desc);
+      addList(v.ingredients);
+      addList(v.discrete);
+      if(Array.isArray(v.bowls)) v.bowls.forEach(b=>addList(b.items));
+    });
+  }
+  return parts.filter(Boolean);
+}
+
+function findMatchedTerms(r, tokens){
+  const terms = collectRecipeTerms(r);
+  const full = terms.join(' ').toLowerCase();
+  if(!tokens.every(t=>full.includes(t))) return null;
+  const hits = [];
+  tokens.forEach(t=>{
+    const m = terms.find(x=>x.toLowerCase().includes(t));
+    if(m){
+      const short = m.replace(/（[^）]*）/g,'').trim().slice(0,18);
+      if(short && !hits.includes(short)) hits.push(short);
+    }
+  });
+  return hits;
+}
+
+window.setHomeCat = function(cat){
+  homeCat = cat;
+  renderHomeList();
+};
+window.onSearchInput = function(val){
+  homeQuery = (val || '').trim();
+  renderHomeList();
+};
+window.toggleQuickIng = function(word){
+  homeQuery = (homeQuery === word) ? '' : word;
+  if($('recipe-search')) $('recipe-search').value = homeQuery;
+  if(homeQuery) homeCat = '全部'; // 点食材快捷搜时跨全部分类找
+  renderHomeList();
+};
+window.clearSearch = function(){
+  homeQuery = '';
+  homeCat = '全部';
+  if($('recipe-search')) $('recipe-search').value = '';
+  renderHomeList();
+};
+
+function renderHomeList(){
+  const q = homeQuery.toLowerCase();
+  const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
+  if($('search-clear')) $('search-clear').classList.toggle('hidden', !homeQuery);
+
+  // 快捷食材芯片
+  $('quick-chips').innerHTML = `<span class="meta">按手头料：</span>` + QUICK_INGREDIENTS.map(w=>`
+    <button class="q-chip ${homeQuery===w?'active':''}" onclick="toggleQuickIng('${w}')">${w}</button>
+  `).join('');
+
+  // 计算各大类计数（若正在搜索，按搜索命中结果统计各分类数量）
+  const matchedAll = [];
+  recipes.forEach((r, origIdx)=>{
+    const hits = tokens.length ? findMatchedTerms(r, tokens) : [];
+    if(hits !== null) matchedAll.push({r, origIdx, hits});
+  });
+
+  const counts = {};
+  CAT_ORDER.forEach(c=>counts[c]=0);
+  matchedAll.forEach(({r})=>{
+    const c = getRecipeCategory(r);
+    counts['全部']++;
+    counts[c] = (counts[c] || 0) + 1;
+  });
+
+  $('cat-tabs').innerHTML = CAT_ORDER.map(c=>`
+    <button class="cat-tab ${homeCat===c?'active':''}" onclick="setHomeCat('${c}')">${c} (${counts[c]||0})</button>
+  `).join('');
+
+  const list = matchedAll.filter(({r})=> homeCat==='全部' || getRecipeCategory(r)===homeCat);
+  $('ver').textContent = '我的食谱 · 共 ' + recipes.length + ' 道';
+  $('filter-count').textContent = (homeQuery || homeCat !== '全部')
+    ? ('找到 ' + list.length + ' 道')
+    : '';
+
+  if(!list.length){
+    $('rl').innerHTML = `<div class="card" style="grid-column:1/-1;text-align:center;padding:28px 16px">
+      <div style="font-size:14px;color:var(--ink-2);margin-bottom:12px">没有找到包含「${homeQuery || homeCat}」的食谱</div>
+      <button class="btn btn-sm" onclick="clearSearch()">查看全部食谱</button>
+    </div>`;
+    return;
+  }
+
+  $('rl').innerHTML = list.map(({r, origIdx, hits})=>`
+    <div class="recipe-item ${r.variants?'featured':''}" onclick="startR(${origIdx})">
+      <div style="min-width:0">
+        <div style="font-weight:600;font-size:16px">${r.name}</div>
+        <div style="font-size:13px;color:var(--ink-2);margin-top:3px">${r.subtitle || (r.base.name + ' ' + r.base.amount + r.base.unit + ' · ' + (r.cook?r.cook.length:0) + ' 步')}</div>
+        ${tokens.length && hits.length ? `<div class="match-note">命中：${hits.join(' · ')}</div>` : ''}
+      </div>
+      <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex-shrink:0">
+        <span class="tag ${r.variants?'tag-accent':''}">${r.tag || getRecipeCategory(r)}</span>
+        <span class="meta">${getRecipeCategory(r)}</span>
+      </div>
+    </div>
+  `).join('');
+}
+
 window.goHome = function(){
   R = null; tmrR = false;
   show('pg-home');
-  $('ver').textContent = '我的食谱 · 共 ' + recipes.length + ' 道';
-  $('rl').innerHTML = recipes.map((r, i)=>`
-    <div class="recipe-item ${i===0?'featured':''}" onclick="startR(${i})">
-      <div>
-        <div style="font-weight:600;font-size:16px">${r.name}</div>
-        <div style="font-size:13px;color:var(--ink-2);margin-top:3px">${r.subtitle || (r.base.name + ' ' + r.base.amount + r.base.unit + ' · ' + r.cook.length + ' 步')}</div>
-      </div>
-      <span class="tag ${i===0?'tag-accent':''}">${r.tag || (r.bowls ? r.bowls.length + ' 碗分称' : '常规')}</span>
-    </div>
-  `).join('');
+  if($('recipe-search')) $('recipe-search').value = homeQuery;
+  renderHomeList();
 };
 
 function applyVariant(idx){
