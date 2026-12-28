@@ -394,6 +394,7 @@ let panBatch = 1;
 let panPerBatch = 1;
 let panWaitingNext = false;
 let tmr = 0, tmrT = 0, tmrR = false, paused = false;
+let tmrEndAt = 0, tmrWarned5 = false, cookInterval = null, wakeLockSentinel = null;
 let prepChecks = {};
 let floatTimers = [];
 let voiceOn = false;
@@ -954,10 +955,17 @@ document.body.innerHTML = `
       <div id="tb" class="card hidden" style="margin-top:14px;text-align:center">
         <div class="eyebrow" id="tl2">倒计时</div>
         <div class="timer-big" id="tn2">0:00</div>
+        <div class="meta" id="t-eta" style="margin-bottom:8px">完成本步操作后再点下方“开始计时”</div>
         <div class="progress-track"><div class="progress-fill" id="tb2"></div></div>
-        <div style="display:flex;gap:10px;justify-content:center;margin-top:12px">
-          <button class="btn btn-sm" id="bpp" onclick="tP()">暂停计时</button>
+        <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:12px">
+          <button class="btn btn-sm btn-primary" id="bpp" onclick="tP()">做好动作 · 开始计时</button>
           <button class="btn btn-sm" onclick="addMin()">+ 1 分钟</button>
+          <button class="btn btn-sm" onclick="resetTimer()">重置</button>
+        </div>
+        <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:10px;padding-top:10px;border-top:1px dashed var(--line)">
+          <button class="btn btn-xs" onclick="launchIosShortcutTimer()">⏰ 唤起 iPad 时钟倒计时</button>
+          <button class="btn btn-xs" onclick="exportStepIcs()">📅 写入本步日历闹钟(.ics)</button>
+          <button class="btn btn-xs" onclick="openTimerHelpModal()">锁屏提醒说明</button>
         </div>
       </div>
 
@@ -1003,7 +1011,7 @@ function showPage(id){
 }
 
 window.switchTab = function(tab){
-  tmrR = false;
+  stopCookTimer();
   ['discover','planner','fridge'].forEach(t=>{
     const el = $('nav-' + t);
     if(el) el.classList.toggle('active', t === tab);
@@ -1087,38 +1095,83 @@ window.triggerWebBleConnect = async function(){
 };
 window.closeModal = function(){ $('modal-root').classList.add('hidden'); $('modal-root').innerHTML = ''; };
 
-// ── 浮动并行计时器 ──
+// ── 屏幕常亮锁（防 iPad 前台自动锁屏；需 iPadOS 16.4+）──
+async function ensureWakeLock(){
+  try{
+    if('wakeLock' in navigator && !wakeLockSentinel && document.visibilityState === 'visible'){
+      wakeLockSentinel = await navigator.wakeLock.request('screen');
+      wakeLockSentinel.addEventListener('release', ()=>{ wakeLockSentinel = null; updateCookTimerUi(); });
+      updateCookTimerUi();
+    }
+  }catch(e){}
+}
+function releaseWakeLockIfIdle(){
+  const anyFloat = floatTimers.some(t => !t.done);
+  if(!tmrR && !anyFloat && wakeLockSentinel){
+    try{ wakeLockSentinel.release(); }catch(e){}
+    wakeLockSentinel = null;
+  }
+}
+function fmtClockHHMM(ts){
+  const d = new Date(ts);
+  return String(d.getHours()).padStart(2,'0') + ':' + String(d.getMinutes()).padStart(2,'0');
+}
+
+// ── 浮动并行计时器（基于真实时间戳，锁屏/切后台回来瞬间校准）──
 window.startFloatTimer = function(label, sec){
   const existing = floatTimers.find(t=>t.label===label && !t.done);
   if(existing) return;
-  floatTimers.push({id:Date.now(), label, left:sec, total:sec, done:false});
+  const endAt = Date.now() + sec * 1000;
+  floatTimers.push({id:Date.now(), label, left:sec, total:sec, endAt, done:false});
   beep('ok');
   speak(label + '已开始后台计时');
+  ensureWakeLock();
   renderFloatTimers();
 };
-window.removeFloatTimer = function(id){ floatTimers = floatTimers.filter(t=>t.id!==id); renderFloatTimers(); };
+window.removeFloatTimer = function(id){
+  floatTimers = floatTimers.filter(t=>t.id!==id);
+  renderFloatTimers();
+  releaseWakeLockIfIdle();
+};
 function renderFloatTimers(){
   const el = $('float-timers');
   if(!floatTimers.length){ el.innerHTML = ''; return; }
   el.innerHTML = floatTimers.map(t=>`
     <div class="ft-chip ${t.done?'done':''}">
       <span>${t.label}</span>
-      <span class="ft-time">${t.done ? '时间到' : fmtTime(t.left)}</span>
+      <span class="ft-time">${t.done ? '时间到' : fmtTime(t.left) + ' (' + fmtClockHHMM(t.endAt) + ')'}</span>
       <button class="ft-x" onclick="removeFloatTimer(${t.id})">×</button>
     </div>
   `).join('');
 }
-setInterval(()=>{
+function syncFloatTimers(){
+  const now = Date.now();
   let changed = false;
   floatTimers.forEach(t=>{
     if(!t.done){
-      t.left--;
-      changed = true;
-      if(t.left <= 0){ t.left = 0; t.done = true; beep('done'); speak(t.label + '时间到了'); }
+      const left = Math.max(0, Math.ceil((t.endAt - now) / 1000));
+      if(left !== t.left){ t.left = left; changed = true; }
+      if(left <= 0){
+        t.left = 0; t.done = true; changed = true;
+        beep('done'); speak(t.label + '时间到了');
+        releaseWakeLockIfIdle();
+      }
     }
   });
   if(changed) renderFloatTimers();
-}, 1000);
+}
+setInterval(syncFloatTimers, 1000);
+document.addEventListener('visibilitychange', ()=>{
+  if(document.visibilityState === 'visible'){
+    syncFloatTimers();
+    if(tmrR){ syncCookTimer(); ensureWakeLock(); }
+    else if(floatTimers.some(t => !t.done)){ ensureWakeLock(); }
+  }
+});
+window.addEventListener('focus', ()=>{
+  syncFloatTimers();
+  if(tmrR) syncCookTimer();
+});
 
 // ═══════════════════════════════════════════════════════════════════════
 // 视图 1：食谱发现（多食材勾选 + 冰箱库存匹配 + 四大分类 + 双口味 + 加入今日菜单）
@@ -2034,8 +2087,78 @@ window.nextItem = function(){
 };
 
 window.goCookDirect = function(){ if(bw <= 5) bw = detectedBaseW > 5 ? detectedBaseW : R.base.amount; goCook(); };
+function stopCookTimer(){
+  tmrR = false;
+  tmrEndAt = 0;
+  if(cookInterval){ clearInterval(cookInterval); cookInterval = null; }
+  releaseWakeLockIfIdle();
+}
+function updateCookTimerUi(){
+  if(!$('tn2')) return;
+  $('tn2').textContent = fmtTime(tmr);
+  $('tn2').className = 'timer-big' + (tmrR && tmr <= 10 ? ' urgent' : '');
+  $('tb2').style.width = (tmrT > 0 ? Math.min(100, Math.max(0, tmr / tmrT * 100)) : 0) + '%';
+  const btn = $('bpp');
+  const eta = $('t-eta');
+  if(tmrR && tmrEndAt){
+    btn.textContent = '暂停计时';
+    btn.className = 'btn btn-sm';
+    const wlTag = wakeLockSentinel ? ' · 屏幕常亮已开' : ' · 锁屏后网页无法响铃，长步骤可点下方系统闹钟';
+    eta.textContent = `预计 ${fmtClockHHMM(tmrEndAt)} 到点${wlTag}`;
+  } else if(paused){
+    btn.textContent = '继续计时';
+    btn.className = 'btn btn-sm btn-primary';
+    eta.textContent = '计时已暂停 · 点左侧继续';
+  } else if(tmr === 0 && tmrT > 0){
+    btn.textContent = '重新计时';
+    btn.className = 'btn btn-sm';
+    eta.textContent = '本步时间已到 · 点下方“下一步”继续';
+  } else {
+    btn.textContent = '做好动作 · 开始计时';
+    btn.className = 'btn btn-sm btn-primary';
+    eta.textContent = '完成本步动作（拌匀/折叠/入炉等）后再点“开始计时”';
+  }
+}
+function startCookTimerNow(){
+  if(tmr <= 0){
+    const s = R && R.cook && R.cook[ci];
+    if(s && s.timer > 0){ tmr = s.timer; tmrT = s.timer; } else return;
+  }
+  tmrEndAt = Date.now() + tmr * 1000;
+  tmrR = true;
+  paused = false;
+  tmrWarned5 = false;
+  ensureWakeLock();
+  if(cookInterval) clearInterval(cookInterval);
+  cookInterval = setInterval(syncCookTimer, 500);
+  updateCookTimerUi();
+}
+function syncCookTimer(){
+  if(!tmrR || paused || panWaitingNext || !tmrEndAt) return;
+  const diffMs = tmrEndAt - Date.now();
+  const left = Math.max(0, Math.ceil(diffMs / 1000));
+  tmr = left;
+  if(left > 0){
+    updateCookTimerUi();
+    if(left <= 5 && !tmrWarned5){ tmrWarned5 = true; beep('warn'); speak('还有5秒，准备下一步'); }
+  } else {
+    const overdueSec = Math.floor(-diffMs / 1000);
+    stopCookTimer();
+    tmr = 0;
+    beep('done');
+    if(overdueSec > 15){
+      updateCookTimerUi();
+      const overdueMin = Math.max(1, Math.round(overdueSec / 60));
+      $('t-eta').textContent = `已到点（超时约 ${overdueMin} 分钟）· 点下方“下一步”继续`;
+      speak((R && R.cook[ci] && R.cook[ci].label ? R.cook[ci].label : '本步') + '时间已到');
+    } else {
+      advanceCook();
+    }
+  }
+}
+
 window.goCook = function(){
-  ci = 0; paused = false; tmrR = false; panBatch = 1;
+  ci = 0; paused = false; stopCookTimer(); panBatch = 1;
   panPerBatch = (R.batchLoop && R.batchLoop.defaultPerPan) || 1; panWaitingNext = false;
   showPage('pg-cook'); startCookStep();
 };
@@ -2054,7 +2177,7 @@ function renderBatchBar(){
 }
 window.setPerBatch = function(n){ panPerBatch = n; renderBatchBar(); if(panWaitingNext) renderBatchNextCard(); };
 function showBatchNextCard(){
-  panWaitingNext = true; tmrR = false;
+  panWaitingNext = true; stopCookTimer();
   $('step-hero-box').classList.add('hidden'); $('tb').classList.add('hidden'); $('batch-next-box').classList.remove('hidden');
   renderBatchBar(); renderBatchNextCard();
   speak((R.batchLoop.nextSpeak||'第{done}锅出锅，准备第{next}锅').replace('{done}',panBatch).replace('{next}',panBatch+1));
@@ -2091,17 +2214,17 @@ function startCookStep(immediateTimer){
   }
   $('fd').innerHTML = visualHtml;
 
+  stopCookTimer();
   if(s.timer > 0){
     $('tb').classList.remove('hidden');
     $('tl2').textContent = batchPrefix + (s.label || '本步计时');
-    tmr = s.timer; tmrT = s.timer; tmrR = false; paused = false;
-    $('bpp').textContent = '暂停计时'; $('tn2').textContent = fmtTime(tmr); $('tn2').className = 'timer-big'; $('tb2').style.width = '100%';
-    const token = ci + '-' + panBatch + '-' + Date.now();
-    window._curStepToken = token;
-    setTimeout(()=>{
-      if(window._curStepToken === token && !paused && !panWaitingNext && $('pg-cook').classList.contains('active')){ tmrR = true; tickCook(); }
-    }, immediateTimer ? 200 : 2000);
-  } else { $('tb').classList.add('hidden'); tmrR = false; }
+    tmr = s.timer; tmrT = s.timer; paused = false; tmrWarned5 = false;
+    if(immediateTimer){
+      startCookTimerNow();
+    } else {
+      updateCookTimerUi();
+    }
+  } else { $('tb').classList.add('hidden'); }
 
   $('csl').innerHTML = R.cook.map((x, idx)=>`
     <div class="step-row ${idx<ci?'done':idx===ci?'active':''}" onclick="jC(${idx})">
@@ -2112,35 +2235,91 @@ function startCookStep(immediateTimer){
 }
 
 function advanceCook(){
-  tmrR = false;
+  stopCookTimer();
   if(panWaitingNext){ startNextBatch(); return; }
   const curS = R && R.cook && R.cook[ci];
   if(curS && curS.floatTimer && curS.floatTimer.sec) startFloatTimer(curS.floatTimer.label, curS.floatTimer.sec);
   if(R.batchLoop && ci === R.batchLoop.end && panBatch < calcTotalBatches()){ showBatchNextCard(); return; }
   if(ci < R.cook.length - 1){ ci++; startCookStep(); } else finishCook();
 }
-function tickCook(){
-  if(!tmrR || paused || panWaitingNext) return;
-  if(tmr > 0){
-    tmr--; $('tn2').textContent = fmtTime(tmr); $('tb2').style.width = (tmr/tmrT*100)+'%';
-    $('tn2').className = 'timer-big' + (tmr<=10?' urgent':'');
-    if(tmr === 5){ beep('warn'); speak('还有5秒，准备下一步'); }
-    setTimeout(tickCook, 1000);
-  } else { tmrR = false; beep('done'); advanceCook(); }
-}
-function finishCook(){ tmrR = false; panWaitingNext = false; speak(R.name + '做好了，开吃吧'); $('dn').textContent = R.name; showPage('pg-done'); }
+function finishCook(){ stopCookTimer(); panWaitingNext = false; speak(R.name + '做好了，开吃吧'); $('dn').textContent = R.name; showPage('pg-done'); }
 
 window.speakStep = function(){ if(R && R.cook[ci]) speak(R.cook[ci].speak || R.cook[ci].text); };
 window.cN = function(){ advanceCook(); };
 window.cP = function(){
-  tmrR = false;
+  stopCookTimer();
   if(panWaitingNext){ panWaitingNext = false; ci = R.batchLoop.end; startCookStep(); return; }
   if(R.batchLoop && ci === R.batchLoop.start && panBatch > 1){ panBatch--; ci = R.batchLoop.end; startCookStep(); return; }
   if(ci > 0){ ci--; startCookStep(); }
 };
-window.jC = function(i){ tmrR = false; panWaitingNext = false; ci = i; startCookStep(); };
-window.tP = function(){ paused = !paused; $('bpp').textContent = paused?'继续计时':'暂停计时'; if(!paused && tmr>0){ tmrR = true; tickCook(); } };
-window.addMin = function(){ tmr += 60; tmrT = Math.max(tmrT, tmr); $('tn2').textContent = fmtTime(tmr); $('tb2').style.width = (tmr/tmrT*100)+'%'; };
+window.jC = function(i){ stopCookTimer(); panWaitingNext = false; ci = i; startCookStep(); };
+window.tP = function(){
+  if(tmrR){
+    tmr = Math.max(0, Math.ceil((tmrEndAt - Date.now()) / 1000));
+    stopCookTimer();
+    paused = true;
+    updateCookTimerUi();
+  } else {
+    startCookTimerNow();
+  }
+};
+window.resetTimer = function(){
+  const s = R && R.cook && R.cook[ci];
+  if(!s || !s.timer) return;
+  stopCookTimer();
+  tmr = s.timer; tmrT = s.timer; paused = false; tmrWarned5 = false;
+  updateCookTimerUi();
+};
+window.addMin = function(){
+  tmr += 60; tmrT = Math.max(tmrT, tmr);
+  if(tmrR && tmrEndAt) tmrEndAt += 60000;
+  updateCookTimerUi();
+};
+window.exportStepIcs = function(){
+  const s = R && R.cook && R.cook[ci];
+  if(!s) return;
+  const leftSec = tmrR && tmrEndAt ? Math.max(60, Math.ceil((tmrEndAt - Date.now()) / 1000)) : Math.max(60, tmr || s.timer || 60);
+  const due = new Date(Date.now() + leftSec * 1000);
+  const label = s.label || ('第' + (ci+1) + '步');
+  downloadIcs('厨房倒计时-' + label + '.ics', [{
+    start: due,
+    durationMin: 5,
+    summary: `⏰ ${R.name.split('（')[0]}：${label} 到点`,
+    desc: `${s.text}\n下一步准备：${(R.cook[ci+1] && R.cook[ci+1].text) || '准备出锅/完成'}`
+  }]);
+};
+window.launchIosShortcutTimer = function(){
+  const leftSec = tmrR && tmrEndAt ? Math.max(60, Math.ceil((tmrEndAt - Date.now()) / 1000)) : Math.max(60, tmr || (R && R.cook[ci] && R.cook[ci].timer) || 60);
+  const mins = Math.max(1, Math.round(leftSec / 60));
+  if(!tmrR) startCookTimerNow();
+  location.href = 'shortcuts://run-shortcut?name=' + encodeURIComponent('厨房计时') + '&input=text&text=' + encodeURIComponent(String(mins));
+};
+window.openTimerHelpModal = function(){
+  const root = $('modal-root');
+  root.classList.remove('hidden');
+  root.innerHTML = `<div class="modal-backdrop" onclick="if(event.target===this)closeModal()">
+    <div class="modal-card">
+      <div class="eyebrow">iPad 锁屏提醒说明</div>
+      <div class="title-md" style="margin-bottom:8px">为什么锁屏后网页响不了，怎么彻底解决</div>
+      <p style="font-size:13px;color:var(--ink-2);line-height:1.65;margin-bottom:12px">
+        1. 网页计时已改为<strong>真实时间戳</strong>并开启<strong>防熄屏锁</strong>：iPad 放在台面亮着时不会自动锁屏；哪怕你手动锁屏再解锁，剩余时间也会立刻校准，不再停住。<br>
+        2. 但 iPadOS 禁止任何 Safari 网页在<strong>锁屏状态下</strong>后台响铃，所以 20 分钟以上的发酵/炖煮建议用下面两种原生通道之一：
+      </p>
+      <div class="notice notice-ok" style="margin-bottom:10px;font-size:13px;line-height:1.65">
+        <strong>推荐方案：一次性建 2 行快捷指令（30 秒搞定，以后 1 键调起系统时钟闹钟）</strong><br>
+        打开 iPad「快捷指令」→ 点右上角 <code>+</code> → 改名为 <strong>厨房计时</strong> → 只加 1 个动作：<br>
+        搜索并添加 <strong>「启动计时器」</strong> → 把时长数字点开选 <strong>「快捷指令输入」</strong>、单位选 <strong>「分钟」</strong> → 完成。<br>
+        以后在网页点「⏰ 唤起 iPad 时钟倒计时」，锁屏也能响铃并在锁屏界面挂实时倒计时。
+      </div>
+      <div style="font-size:12px;color:var(--ink-2);background:var(--bg);padding:10px 12px;border-radius:8px;line-height:1.6">
+        <strong>免配置备选</strong>：直接点「📅 写入本步日历闹钟(.ics)」，点“全部添加”即可用 iPad 原生日历准点响铃。
+      </div>
+      <div style="margin-top:14px;text-align:right">
+        <button class="btn btn-sm btn-primary" onclick="closeModal()">知道了</button>
+      </div>
+    </div>
+  </div>`;
+};
 
 window.toggleVoice = function(){
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
