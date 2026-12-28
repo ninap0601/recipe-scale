@@ -1261,6 +1261,133 @@ function calcClockOffset(targetHHMM, offsetMinutes){
   return `当天 ${String(Math.floor(total/60)).padStart(2,'0')}:${String(total%60).padStart(2,'0')}`;
 }
 
+function renderDailyReminderCard(){
+  const eve = (state.reminderCfg && state.reminderCfg.eve) || '21:30';
+  const aft = (state.reminderCfg && state.reminderCfg.aft) || '14:00';
+  return `<div class="card" style="margin-bottom:18px;border-color:var(--accent);background:linear-gradient(180deg,#fff,#fffdf9)">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:12px">
+      <div style="flex:1;min-width:240px">
+        <div class="eyebrow" style="color:var(--accent);margin-bottom:4px">每日固定备餐提醒 · 本地日历通道（不走 iCloud）</div>
+        <div style="font-size:14px;color:var(--ink-2)">在 iPhone / iPad Safari 点右侧按钮会下载 <code>.ics</code> 日历文件，直接点「全部添加」存进手机本地日历即可每天准点响铃，不连云端、不装 App。</div>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <span class="meta">每晚</span>
+        <input type="time" id="rem-eve" class="field" style="width:98px;height:34px" value="${eve}" onchange="saveReminderCfg()">
+        <span class="meta">下午</span>
+        <input type="time" id="rem-aft" class="field" style="width:98px;height:34px" value="${aft}" onchange="saveReminderCfg()">
+        <button class="btn btn-sm btn-accent" onclick="exportDailyReminderIcs()">导出每日固定提醒 (.ics)</button>
+      </div>
+    </div>
+  </div>`;
+}
+
+function icsPad(n){ return String(n).padStart(2,'0'); }
+function icsFmtLocal(d){
+  return d.getFullYear() + icsPad(d.getMonth()+1) + icsPad(d.getDate()) + 'T' + icsPad(d.getHours()) + icsPad(d.getMinutes()) + '00';
+}
+function icsEsc(s){
+  return String(s || '').replace(/\\/g,'\\\\').replace(/\n/g,'\\n').replace(/,/g,'\\,').replace(/;/g,'\\;');
+}
+function downloadIcs(filename, events){
+  const lines = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//KitchenOS//PrepReminders//ZH',
+    'CALSCALE:GREGORIAN',
+    'METHOD:PUBLISH'
+  ];
+  events.forEach((ev, idx)=>{
+    const start = icsFmtLocal(ev.start);
+    const end = icsFmtLocal(new Date(ev.start.getTime() + (ev.durationMin || 10) * 60000));
+    lines.push('BEGIN:VEVENT');
+    lines.push('UID:kitchen-prep-' + Date.now() + '-' + idx + '@local');
+    lines.push('DTSTAMP:' + icsFmtLocal(new Date()));
+    lines.push('DTSTART:' + start);
+    lines.push('DTEND:' + end);
+    if(ev.rrule) lines.push('RRULE:' + ev.rrule);
+    lines.push('SUMMARY:' + icsEsc(ev.summary));
+    lines.push('DESCRIPTION:' + icsEsc(ev.desc));
+    lines.push('BEGIN:VALARM');
+    lines.push('TRIGGER:PT0M');
+    lines.push('ACTION:DISPLAY');
+    lines.push('DESCRIPTION:' + icsEsc(ev.summary));
+    lines.push('END:VALARM');
+    lines.push('END:VEVENT');
+  });
+  lines.push('END:VCALENDAR');
+  const blob = new Blob([lines.join('\r\n') + '\r\n'], {type:'text/calendar;charset=utf-8'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(()=>{ URL.revokeObjectURL(url); a.remove(); }, 1000);
+}
+
+window.saveReminderCfg = function(){
+  state.reminderCfg = {
+    eve: ($('rem-eve') && $('rem-eve').value) || '21:30',
+    aft: ($('rem-aft') && $('rem-aft').value) || '14:00'
+  };
+  saveState();
+};
+
+window.exportDailyReminderIcs = function(){
+  saveReminderCfg();
+  const [eh, em] = (state.reminderCfg.eve || '21:30').split(':').map(Number);
+  const [ah, am] = (state.reminderCfg.aft || '14:00').split(':').map(Number);
+  const now = new Date();
+  const dEve = new Date(now.getFullYear(), now.getMonth(), now.getDate(), eh || 21, em || 30, 0);
+  const dAft = new Date(now.getFullYear(), now.getMonth(), now.getDate(), ah || 14, am || 0, 0);
+  downloadIcs('每日备餐提醒.ics', [
+    {
+      start: dEve,
+      durationMin: 10,
+      rrule: 'FREQ=DAILY',
+      summary: '🌙 明日备餐检查（移冻肉 / 泡豆 / 搅波兰种）',
+      desc: '1. 明天要吃的冻牛肉/鸡腿/三文鱼从冷冻室移到冷藏室慢化；\n2. 要吃干鹰嘴豆/杂粮提前冷水泡上；\n3. 明天要做迷你法棍现在花2分钟搅波兰种放冷藏；\n4. 缺什么生鲜列进明日采买。'
+    },
+    {
+      start: dAft,
+      durationMin: 10,
+      rrule: 'FREQ=DAILY',
+      summary: '☀️ 晚饭前置检查（化冻 / 鱼皮风干 / 备冰块）',
+      desc: '1. 临时想做的冻肉/冻鱼连密封袋浸常温冷水化冻；\n2. 晚上煎三文鱼现在吸干水分、鱼皮朝上敞开放冷藏风干2-4小时；\n3. 做白切鸡确认冰块够用；做波兰种法棍13:00-14:00混主面团。'
+    }
+  ]);
+};
+
+window.exportMealPlanIcs = function(dayOffset){
+  const targetTime = (state.mealPlan && state.mealPlan.targetTime) || '18:30';
+  const [th, tm] = targetTime.split(':').map(Number);
+  const names = (state.mealPlan && state.mealPlan.items) || [];
+  const chosen = names.map(n => recipes.find(r => r.name === n)).filter(Boolean);
+  if(!chosen.length) return;
+  const now = new Date();
+  const mealDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() + (dayOffset || 0), th || 18, tm || 30, 0);
+  const events = [];
+  chosen.forEach(r=>{
+    (r.leadTasks || []).forEach(t=>{
+      const off = t.offsetMinutes || 30;
+      const start = new Date(mealDate.getTime() - off * 60000);
+      events.push({
+        start,
+        durationMin: 10,
+        summary: `🍳 ${r.name.split('·')[0].trim()}：${t.label}`,
+        desc: `${t.text}${t.zone ? '\n位置：' + t.zone : ''}\n（按开饭时间 ${targetTime} 自动倒推）`
+      });
+    });
+  });
+  if(!events.length){
+    alert('当前所选菜品没有前置提醒节点。');
+    return;
+  }
+  events.sort((a,b) => a.start - b.start);
+  const tag = dayOffset === 1 ? '明日菜单备餐提醒' : '今日菜单备餐提醒';
+  downloadIcs(tag + '.ics', events);
+};
+
 function renderPlanner(){
   const targetTime = (state.mealPlan && state.mealPlan.targetTime) || '18:30';
   if($('plan-time')) $('plan-time').value = targetTime;
@@ -1268,10 +1395,10 @@ function renderPlanner(){
   const chosen = names.map(n => recipes.find(r => r.name === n)).filter(Boolean);
 
   if(!chosen.length){
-    $('planner-body').innerHTML = `<div class="card" style="text-align:center;padding:42px 20px">
+    $('planner-body').innerHTML = renderDailyReminderCard() + `<div class="card" style="text-align:center;padding:42px 20px">
       <div class="title-md" style="margin-bottom:8px">今日菜单还是空的</div>
       <p style="font-size:14px;color:var(--ink-2);max-width:460px;margin:0 auto 18px">
-        在「食谱发现」里给想做的 1 道或多道菜点 <strong>「+ 加入今日菜单」</strong>（例如家里来人时一起选：煲仔饭 + 白切鸡 + 脆腌小菜 + 坚果酸奶碗），这里会自动倒推出<strong>提前解冻/泡发时间表、合并总采购清单和并行设备调度</strong>。
+        在「食谱发现」里给想做的 1 道或多道菜点 <strong>「+ 加入今日菜单」</strong>（例如一起选：脆皮三文鱼 + 迷你法棍 + 150g 鹰嘴豆），这里会自动倒推出<strong>提前解冻/风干/预热时间表，并一键导出到手机本地日历响铃</strong>。
       </p>
       <button class="btn btn-primary" onclick="switchTab('discover')">去挑今天想做的菜 →</button>
     </div>`;
@@ -1313,7 +1440,7 @@ function renderPlanner(){
     });
   });
 
-  $('planner-body').innerHTML = `
+  $('planner-body').innerHTML = renderDailyReminderCard() + `
     <div class="grid-2" style="margin-bottom:18px">
       <div class="card">
         <div class="eyebrow">已选菜品（${chosen.length} 道 · 目标开饭 ${targetTime}）</div>
@@ -1353,9 +1480,14 @@ function renderPlanner(){
     </div>
 
     <div class="card">
-      <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px;margin-bottom:8px">
-        <div class="eyebrow" style="margin:0">复合备餐前置时间轴（从提前解冻到开火 · 预留机器人任务接口）</div>
-        <span class="meta">按计划开饭时间 ${targetTime} 自动倒推</span>
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
+        <div>
+          <div class="eyebrow" style="margin:0">复合备餐前置时间轴（按开饭时间 ${targetTime} 自动倒推）</div>
+        </div>
+        ${timeline.length ? `<div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn btn-sm btn-primary" onclick="exportMealPlanIcs(0)">导出今天菜单闹钟 (.ics)</button>
+          <button class="btn btn-sm" onclick="exportMealPlanIcs(1)">导出明天菜单闹钟 (.ics)</button>
+        </div>` : ''}
       </div>
       ${timeline.length ? timeline.map(t=>`
         <div class="timeline-item">

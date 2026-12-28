@@ -1502,6 +1502,34 @@
           }
         ]
       }
+    ],
+    "prepMinutes": 10,
+    "cookMinutes": 20,
+    "appliances": [
+      "小深汤锅"
+    ],
+    "leadTasks": [
+      {
+        "offsetMinutes": 720,
+        "label": "前一晚 21:30",
+        "text": "冷冻鸡腿从冷冻室移到冷藏室慢化，顺手检查制冰盒冰块够不够",
+        "zone": "冷藏室",
+        "robotAction": "thaw_move"
+      },
+      {
+        "offsetMinutes": 35,
+        "label": "开饭前 35 分钟",
+        "text": "准备半冰半凉白开冰水盆，一次称好姜蓉葱蓉盐和热泼油",
+        "zone": "台面",
+        "robotAction": "prep_ice_bath"
+      },
+      {
+        "offsetMinutes": 22,
+        "label": "开饭前 22 分钟",
+        "text": "开火烧浸鸡水，三提三浸后微沸5分+关火焖8分(带骨焖12分)",
+        "zone": "灶台",
+        "robotAction": "cook_start"
+      }
     ]
   },
   {
@@ -1681,10 +1709,45 @@
         "label": "6 · 避皮淋汁装盘",
         "speak": "菠菜铺底，三文鱼脆皮朝上架在上面，把焦化黄油酸豆酱淋在鱼身四周和菠菜上，千万别淋在脆皮上，配法棍开吃吧。"
       }
+    ],
+    "prepMinutes": 10,
+    "cookMinutes": 12,
+    "appliances": [
+      "厚底平底锅"
+    ],
+    "leadTasks": [
+      {
+        "offsetMinutes": 720,
+        "label": "前一晚 21:30",
+        "text": "冷冻带皮三文鱼排移入冷藏室慢化",
+        "zone": "冷藏室",
+        "robotAction": "thaw_move"
+      },
+      {
+        "offsetMinutes": 210,
+        "label": "开饭前 3.5 小时",
+        "text": "三文鱼用厨房纸彻底吸干水分，鱼皮朝上不盖膜放冷藏风干 2–4 小时（脆皮核心）",
+        "zone": "冷藏室",
+        "robotAction": "air_dry_skin"
+      },
+      {
+        "offsetMinutes": 25,
+        "label": "开饭前 25 分钟",
+        "text": "一次称好焦化黄油酱(黄油/酸豆/柠檬汁/干白)与第戎菠菜调料，切红葱头蒜欧芹",
+        "zone": "台面",
+        "robotAction": "prep_sauce"
+      },
+      {
+        "offsetMinutes": 12,
+        "label": "开饭前 12 分钟",
+        "text": "厚底锅烧热高温煎三文鱼皮 4 分钟，全流程 10 分钟出锅",
+        "zone": "灶台",
+        "robotAction": "cook_start"
+      }
     ]
   },
   {
-    "name": "150g 鹰嘴豆 · 一豆三吃备餐",
+    "name": "150g 鹰嘴豆 · 一豆四吃备餐",
     "subtitle": "150g干豆煮出约340g熟豆（分3份备餐）· 脆烤 / 油醋沙拉 / 云朵豆泥 / 油浸蒜香三明治豆",
     "category": "配菜与硬菜",
     "icon": "🧆",
@@ -2112,6 +2175,7 @@
           "hint": "称煮熟且彻底擦干水分的鹰嘴豆（默认 110g）"
         },
         "warns": [
+          "【没迷迭香/随时做】熟鹰嘴豆完全可以先按 110g/袋直接冷冻保存，下次买到新鲜迷迭香时室温化开 20 分钟彻底擦干再油浸；也可直接用香叶/百里香或纯蒜香+黄柠檬皮替代",
           "【安全与口感铁律】熟豆表面一定要用厨房纸彻底擦干再下油，不然热油会溅且带生水不易保存",
           "【全程最小火低温慢浸】绝不能开大火油炸！油面只冒极细微气泡，把蒜香、迷迭香和柠檬皮精油慢慢逼进油和豆芯里",
           "【三明治神仙吃法】吃的时候舀两勺连一点香料油放小碗，用叉子粗略压碎一半留一半整颗，拌几颗今天做三文鱼剩的酸豆（Capers）和极少柠檬汁，厚厚夹进法棍三明治里绝杀！",
@@ -2188,6 +2252,35 @@
             "speak": "关火自然泡凉十五分钟更入味，连蒜瓣和香料油装进干燥玻璃罐冷藏，以后夹法棍三明治或拌沙拉随挖随吃。"
           }
         ]
+      }
+    ],
+    "prepMinutes": 10,
+    "cookMinutes": 20,
+    "appliances": [
+      "高压锅/深锅",
+      "空气炸锅"
+    ],
+    "leadTasks": [
+      {
+        "offsetMinutes": 900,
+        "label": "前一晚 21:30",
+        "text": "150g 干鹰嘴豆加足量冷水泡过夜（8–12 小时）",
+        "zone": "台面",
+        "robotAction": "soak_beans"
+      },
+      {
+        "offsetMinutes": 240,
+        "label": "白天提前煮熟分冻",
+        "text": "泡好的干豆倒掉泡豆水换新水，高压锅 15 分钟(或小火 45 分钟)煮至粉糯；控干分 2 袋冷冻，留 110g 现做",
+        "zone": "灶台",
+        "robotAction": "boil_and_freeze"
+      },
+      {
+        "offsetMinutes": 25,
+        "label": "开饭前 25 分钟",
+        "text": "110g 熟鹰嘴豆厨房纸彻底滚干，拌油和香料进空气炸锅 180°C 烤 15 分钟",
+        "zone": "空气炸锅",
+        "robotAction": "airfry_start"
       }
     ]
   },
@@ -2675,6 +2768,76 @@
             "speak": "出炉放到烤网上彻底放凉二十五分钟再斜切，吃一根蘸汁，另一根切片冷冻保存。"
           }
         ]
+      }
+    ],
+    "prepMinutes": 20,
+    "cookMinutes": 20,
+    "appliances": [
+      "烤箱(230°C)"
+    ],
+    "leadTasks": [
+      {
+        "offsetMinutes": 960,
+        "label": "前一晚睡前 2 分钟",
+        "text": "搅波兰种：60g 高筋粉 + 60g 常温水 + 0.2g 干酵母拌匀盖膜放冷藏（12–16 小时）",
+        "zone": "冷藏室",
+        "robotAction": "mix_poolish"
+      },
+      {
+        "offsetMinutes": 300,
+        "label": "开饭前 5 小时",
+        "text": "取出波兰种混主面团（100g 粉 + 45g 水 + 3g 盐 + 1g 酵母），静置水解 20 分钟",
+        "zone": "台面",
+        "robotAction": "mix_dough"
+      },
+      {
+        "offsetMinutes": 280,
+        "label": "开饭前 4 小时 40 分",
+        "text": "法棍面团第 1 次四面轻柔折叠（手沾水，30 秒）",
+        "zone": "台面",
+        "robotAction": "fold_1"
+      },
+      {
+        "offsetMinutes": 250,
+        "label": "开饭前 4 小时 10 分",
+        "text": "法棍面团第 2 次折叠",
+        "zone": "台面",
+        "robotAction": "fold_2"
+      },
+      {
+        "offsetMinutes": 220,
+        "label": "开饭前 3 小时 40 分",
+        "text": "法棍面团第 3 次折叠，盖盖室温一发至 2 倍大（约 45 分钟）",
+        "zone": "台面",
+        "robotAction": "fold_3"
+      },
+      {
+        "offsetMinutes": 155,
+        "label": "开饭前 2 小时 35 分",
+        "text": "轻倒面团分 2 根整形法棍坯，放油纸盖布二发 45 分钟",
+        "zone": "台面",
+        "robotAction": "shape_baguette"
+      },
+      {
+        "offsetMinutes": 130,
+        "label": "开饭前 2 小时 10 分",
+        "text": "烤箱调 230°C 上下火预热（底层放一个空烤盘一起烧烫，等下浇沸水造蒸汽）",
+        "zone": "烤箱",
+        "robotAction": "preheat_oven"
+      },
+      {
+        "offsetMinutes": 105,
+        "label": "开饭前 1 小时 45 分",
+        "text": "斜划 3 刀割包送进中层，立刻往底层烫烤盘浇半杯沸水关门，230°C 烤 19 分钟",
+        "zone": "烤箱",
+        "robotAction": "bake_baguette"
+      },
+      {
+        "offsetMinutes": 85,
+        "label": "开饭前 1 小时 25 分",
+        "text": "法棍出炉放烤网彻底放凉 25 分钟再切片（不烫手才会外脆内软）",
+        "zone": "台面",
+        "robotAction": "cool_bread"
       }
     ]
   },
