@@ -394,6 +394,7 @@ let panBatch = 1;
 let panPerBatch = 1;
 let panWaitingNext = false;
 let tmr = 0, tmrT = 0, tmrR = false, paused = false;
+let tmrPhase = 'idle', prepLeft = 0, prepTotal = 0, prepEndAt = 0;
 let tmrEndAt = 0, tmrWarned5 = false, cookInterval = null, wakeLockSentinel = null;
 let prepChecks = {};
 let floatTimers = [];
@@ -821,6 +822,7 @@ document.body.innerHTML = `
   <div style="margin-top:20px;display:flex;gap:12px;flex-wrap:wrap">
     <button class="btn btn-primary btn-block" style="flex:1;min-width:220px" onclick="goMain()">开始一次性称料（称完收调料）→</button>
     <button class="btn" style="height:46px;padding:0 18px" onclick="goCookDirect()">跳过称料，直接进做菜步骤 →</button>
+    <button class="btn" style="height:46px;padding:0 18px" onclick="exportRecipeStepAlarmsIcs()">📅 干手预排：导出本菜全程闹钟(.ics)</button>
   </div>
 </div>
 
@@ -955,10 +957,11 @@ document.body.innerHTML = `
       <div id="tb" class="card hidden" style="margin-top:14px;text-align:center">
         <div class="eyebrow" id="tl2">倒计时</div>
         <div class="timer-big" id="tn2">0:00</div>
-        <div class="meta" id="t-eta" style="margin-bottom:8px">完成本步操作后再点下方“开始计时”</div>
+        <div class="meta" id="t-eta" style="margin-bottom:8px">自动计时中</div>
         <div class="progress-track"><div class="progress-fill" id="tb2"></div></div>
         <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:12px">
-          <button class="btn btn-sm btn-primary" id="bpp" onclick="tP()">做好动作 · 开始计时</button>
+          <button class="btn btn-sm btn-primary hidden" id="btn-skip-prep" onclick="skipPrepToMain()">已做好，立刻开正式计时</button>
+          <button class="btn btn-sm" id="bpp" onclick="tP()">暂停计时</button>
           <button class="btn btn-sm" onclick="addMin()">+ 1 分钟</button>
           <button class="btn btn-sm" onclick="resetTimer()">重置</button>
         </div>
@@ -2087,72 +2090,162 @@ window.nextItem = function(){
 };
 
 window.goCookDirect = function(){ if(bw <= 5) bw = detectedBaseW > 5 ? detectedBaseW : R.base.amount; goCook(); };
+function estimateActionSec(step){
+  if(!step || !step.timer) return 0;
+  if(typeof step.actionSec === 'number') return Math.max(0, Math.round(step.actionSec));
+  const txt = (step.text || '') + ' ' + (step.label || '');
+  if(/整形|搓成|三折|切配|切片|切丁/.test(txt)) return 180;
+  if(/混匀|拌匀|搅匀|割包|浇沸水|打发|压成泥|擦干|倒水/.test(txt)) return 90;
+  if(/折叠|翻面|下锅|淋汁|煎|焯|入锅/.test(txt)) return 45;
+  if(/放凉|静置|焖|泡凉/.test(txt)) return 15;
+  return 30;
+}
 function stopCookTimer(){
   tmrR = false;
   tmrEndAt = 0;
+  prepEndAt = 0;
   if(cookInterval){ clearInterval(cookInterval); cookInterval = null; }
   releaseWakeLockIfIdle();
 }
+function getTotalRemainingSec(){
+  const now = Date.now();
+  if(tmrPhase === 'prep'){
+    const p = tmrR && prepEndAt ? Math.max(0, Math.ceil((prepEndAt - now) / 1000)) : prepLeft;
+    return p + tmr;
+  }
+  if(tmrPhase === 'main'){
+    return tmrR && tmrEndAt ? Math.max(0, Math.ceil((tmrEndAt - now) / 1000)) : tmr;
+  }
+  return tmr;
+}
 function updateCookTimerUi(){
   if(!$('tn2')) return;
+  const s = R && R.cook && R.cook[ci];
+  const stepTitle = (inBatchLoop(ci) ? `第 ${panBatch}/${calcTotalBatches()} 锅 · ` : '') + ((s && s.label) || '本步计时');
+  const btn = $('bpp');
+  const skipBtn = $('btn-skip-prep');
+  const eta = $('t-eta');
+  const wlTag = wakeLockSentinel ? ' · 屏幕常亮已开' : ' · 锁屏后网页无法响铃';
+
+  if(tmrPhase === 'prep'){
+    $('tl2').textContent = `动手准备缓冲（不用碰屏，自动进入 ${fmtTime(tmrT)} 正式计时）`;
+    $('tn2').textContent = fmtTime(prepLeft);
+    $('tn2').className = 'timer-big urgent';
+    $('tb2').style.width = (prepTotal > 0 ? Math.min(100, Math.max(0, prepLeft / prepTotal * 100)) : 0) + '%';
+    if(skipBtn) skipBtn.classList.remove('hidden');
+    if(tmrR && prepEndAt){
+      const finalAt = prepEndAt + tmr * 1000;
+      btn.textContent = '暂停计时';
+      btn.className = 'btn btn-sm';
+      eta.textContent = `约 ${fmtTime(prepLeft)} 后自动开始正式计时 · 整步预计 ${fmtClockHHMM(finalAt)} 到点${wlTag}`;
+    } else if(paused){
+      btn.textContent = '继续计时';
+      btn.className = 'btn btn-sm btn-primary';
+      eta.textContent = `动手缓冲已暂停（剩余 ${fmtTime(prepLeft)}，随后自动跑 ${fmtTime(tmrT)}）`;
+    }
+    return;
+  }
+
+  if(skipBtn) skipBtn.classList.add('hidden');
+  $('tl2').textContent = stepTitle;
   $('tn2').textContent = fmtTime(tmr);
   $('tn2').className = 'timer-big' + (tmrR && tmr <= 10 ? ' urgent' : '');
   $('tb2').style.width = (tmrT > 0 ? Math.min(100, Math.max(0, tmr / tmrT * 100)) : 0) + '%';
-  const btn = $('bpp');
-  const eta = $('t-eta');
+
   if(tmrR && tmrEndAt){
     btn.textContent = '暂停计时';
     btn.className = 'btn btn-sm';
-    const wlTag = wakeLockSentinel ? ' · 屏幕常亮已开' : ' · 锁屏后网页无法响铃，长步骤可点下方系统闹钟';
-    eta.textContent = `预计 ${fmtClockHHMM(tmrEndAt)} 到点${wlTag}`;
+    eta.textContent = `正式计时中 · 预计 ${fmtClockHHMM(tmrEndAt)} 到点${wlTag}`;
   } else if(paused){
     btn.textContent = '继续计时';
     btn.className = 'btn btn-sm btn-primary';
     eta.textContent = '计时已暂停 · 点左侧继续';
-  } else if(tmr === 0 && tmrT > 0){
+  } else if(tmrPhase === 'done' || (tmr === 0 && tmrT > 0)){
     btn.textContent = '重新计时';
     btn.className = 'btn btn-sm';
     eta.textContent = '本步时间已到 · 点下方“下一步”继续';
-  } else {
-    btn.textContent = '做好动作 · 开始计时';
-    btn.className = 'btn btn-sm btn-primary';
-    eta.textContent = '完成本步动作（拌匀/折叠/入炉等）后再点“开始计时”';
   }
 }
-function startCookTimerNow(){
-  if(tmr <= 0){
-    const s = R && R.cook && R.cook[ci];
-    if(s && s.timer > 0){ tmr = s.timer; tmrT = s.timer; } else return;
-  }
-  tmrEndAt = Date.now() + tmr * 1000;
-  tmrR = true;
-  paused = false;
-  tmrWarned5 = false;
+function startCookLoop(){
   ensureWakeLock();
   if(cookInterval) clearInterval(cookInterval);
   cookInterval = setInterval(syncCookTimer, 500);
   updateCookTimerUi();
 }
-function syncCookTimer(){
-  if(!tmrR || paused || panWaitingNext || !tmrEndAt) return;
-  const diffMs = tmrEndAt - Date.now();
-  const left = Math.max(0, Math.ceil(diffMs / 1000));
-  tmr = left;
-  if(left > 0){
-    updateCookTimerUi();
-    if(left <= 5 && !tmrWarned5){ tmrWarned5 = true; beep('warn'); speak('还有5秒，准备下一步'); }
+function startCookAutoTimer(actSec){
+  paused = false;
+  tmrWarned5 = false;
+  tmrR = true;
+  if(actSec > 0){
+    tmrPhase = 'prep';
+    prepTotal = actSec;
+    prepLeft = actSec;
+    prepEndAt = Date.now() + actSec * 1000;
+    tmrEndAt = 0;
   } else {
-    const overdueSec = Math.floor(-diffMs / 1000);
-    stopCookTimer();
-    tmr = 0;
-    beep('done');
-    if(overdueSec > 15){
+    tmrPhase = 'main';
+    prepTotal = 0;
+    prepLeft = 0;
+    prepEndAt = 0;
+    tmrEndAt = Date.now() + tmr * 1000;
+  }
+  startCookLoop();
+}
+window.skipPrepToMain = function(){
+  if(tmrPhase !== 'prep') return;
+  tmrPhase = 'main';
+  prepLeft = 0;
+  prepEndAt = 0;
+  tmrEndAt = Date.now() + tmr * 1000;
+  paused = false;
+  tmrR = true;
+  tmrWarned5 = false;
+  beep('ok');
+  startCookLoop();
+};
+function syncCookTimer(){
+  if(!tmrR || paused || panWaitingNext) return;
+  const now = Date.now();
+  if(tmrPhase === 'prep' && prepEndAt){
+    const pDiff = prepEndAt - now;
+    if(pDiff > 0){
+      prepLeft = Math.ceil(pDiff / 1000);
       updateCookTimerUi();
-      const overdueMin = Math.max(1, Math.round(overdueSec / 60));
-      $('t-eta').textContent = `已到点（超时约 ${overdueMin} 分钟）· 点下方“下一步”继续`;
-      speak((R && R.cook[ci] && R.cook[ci].label ? R.cook[ci].label : '本步') + '时间已到');
+      return;
+    }
+    // 无缝切入正式计时（按 prepEndAt 顺接，即便锁屏跨段也零漂移）
+    const carryEnd = prepEndAt + tmr * 1000;
+    tmrPhase = 'main';
+    prepLeft = 0;
+    prepEndAt = 0;
+    tmrEndAt = carryEnd;
+    if(carryEnd > now){
+      beep('ok');
+      const mins = Math.round(tmrT / 60);
+      speak(tmrT >= 60 ? (`动手缓冲结束，开始正式计时${mins}分钟`) : (`开始正式计时${tmrT}秒`));
+    }
+  }
+  if(tmrPhase === 'main' && tmrEndAt){
+    const diffMs = tmrEndAt - now;
+    const left = Math.max(0, Math.ceil(diffMs / 1000));
+    tmr = left;
+    if(left > 0){
+      updateCookTimerUi();
+      if(left <= 5 && !tmrWarned5){ tmrWarned5 = true; beep('warn'); speak('还有5秒，准备下一步'); }
     } else {
-      advanceCook();
+      const overdueSec = Math.floor(-diffMs / 1000);
+      stopCookTimer();
+      tmrPhase = 'done';
+      tmr = 0;
+      beep('done');
+      if(overdueSec > 15){
+        updateCookTimerUi();
+        const overdueMin = Math.max(1, Math.round(overdueSec / 60));
+        $('t-eta').textContent = `已到点（超时约 ${overdueMin} 分钟）· 点下方“下一步”继续`;
+        speak((R && R.cook[ci] && R.cook[ci].label ? R.cook[ci].label : '本步') + '时间已到');
+      } else {
+        advanceCook();
+      }
     }
   }
 }
@@ -2217,14 +2310,13 @@ function startCookStep(immediateTimer){
   stopCookTimer();
   if(s.timer > 0){
     $('tb').classList.remove('hidden');
-    $('tl2').textContent = batchPrefix + (s.label || '本步计时');
     tmr = s.timer; tmrT = s.timer; paused = false; tmrWarned5 = false;
-    if(immediateTimer){
-      startCookTimerNow();
-    } else {
-      updateCookTimerUi();
-    }
-  } else { $('tb').classList.add('hidden'); }
+    const actSec = immediateTimer ? 0 : estimateActionSec(s);
+    startCookAutoTimer(actSec);
+  } else {
+    tmrPhase = 'idle';
+    $('tb').classList.add('hidden');
+  }
 
   $('csl').innerHTML = R.cook.map((x, idx)=>`
     <div class="step-row ${idx<ci?'done':idx===ci?'active':''}" onclick="jC(${idx})">
@@ -2255,12 +2347,26 @@ window.cP = function(){
 window.jC = function(i){ stopCookTimer(); panWaitingNext = false; ci = i; startCookStep(); };
 window.tP = function(){
   if(tmrR){
-    tmr = Math.max(0, Math.ceil((tmrEndAt - Date.now()) / 1000));
+    if(tmrPhase === 'prep' && prepEndAt){
+      prepLeft = Math.max(0, Math.ceil((prepEndAt - Date.now()) / 1000));
+    } else if(tmrPhase === 'main' && tmrEndAt){
+      tmr = Math.max(0, Math.ceil((tmrEndAt - Date.now()) / 1000));
+    }
     stopCookTimer();
     paused = true;
     updateCookTimerUi();
+  } else if(paused){
+    paused = false;
+    tmrR = true;
+    if(tmrPhase === 'prep'){ prepEndAt = Date.now() + prepLeft * 1000; }
+    else { tmrPhase = 'main'; tmrEndAt = Date.now() + tmr * 1000; }
+    startCookLoop();
   } else {
-    startCookTimerNow();
+    const s = R && R.cook && R.cook[ci];
+    if(s && s.timer > 0){
+      tmr = s.timer; tmrT = s.timer;
+      startCookAutoTimer(0);
+    }
   }
 };
 window.resetTimer = function(){
@@ -2268,17 +2374,22 @@ window.resetTimer = function(){
   if(!s || !s.timer) return;
   stopCookTimer();
   tmr = s.timer; tmrT = s.timer; paused = false; tmrWarned5 = false;
-  updateCookTimerUi();
+  startCookAutoTimer(estimateActionSec(s));
 };
 window.addMin = function(){
-  tmr += 60; tmrT = Math.max(tmrT, tmr);
-  if(tmrR && tmrEndAt) tmrEndAt += 60000;
+  if(tmrPhase === 'prep'){
+    prepLeft += 60; prepTotal = Math.max(prepTotal, prepLeft);
+    if(tmrR && prepEndAt) prepEndAt += 60000;
+  } else {
+    tmr += 60; tmrT = Math.max(tmrT, tmr);
+    if(tmrR && tmrEndAt) tmrEndAt += 60000;
+  }
   updateCookTimerUi();
 };
 window.exportStepIcs = function(){
   const s = R && R.cook && R.cook[ci];
   if(!s) return;
-  const leftSec = tmrR && tmrEndAt ? Math.max(60, Math.ceil((tmrEndAt - Date.now()) / 1000)) : Math.max(60, tmr || s.timer || 60);
+  const leftSec = Math.max(60, getTotalRemainingSec() || s.timer || 60);
   const due = new Date(Date.now() + leftSec * 1000);
   const label = s.label || ('第' + (ci+1) + '步');
   downloadIcs('厨房倒计时-' + label + '.ics', [{
@@ -2288,10 +2399,35 @@ window.exportStepIcs = function(){
     desc: `${s.text}\n下一步准备：${(R.cook[ci+1] && R.cook[ci+1].text) || '准备出锅/完成'}`
   }]);
 };
+window.exportRecipeStepAlarmsIcs = function(){
+  if(!R || !Array.isArray(R.cook) || !R.cook.length) return;
+  let cursorMs = Date.now() + 3 * 60000; // 预留 3 分钟称料起步
+  const events = [];
+  R.cook.forEach((s, idx)=>{
+    const act = estimateActionSec(s);
+    const dur = s.timer || 0;
+    if(dur >= 180){ // 仅对 3 分钟以上的长等待/发酵/烘烤步生成系统闹钟，避免刷屏
+      cursorMs += (act + dur) * 1000;
+      const nextStep = R.cook[idx + 1];
+      events.push({
+        start: new Date(cursorMs),
+        durationMin: 5,
+        summary: `⏰ ${R.name.split('（')[0]}：${s.label || ('第' + (idx+1) + '步')} 到点`,
+        desc: `刚完成：${s.text}\n接下来做：${nextStep ? nextStep.text : '全部完成出锅/切片'}`
+      });
+    } else {
+      cursorMs += (act + dur) * 1000;
+    }
+  });
+  if(!events.length){
+    alert('这道菜都是短时间快炒步骤，无需导出日历闹钟。');
+    return;
+  }
+  downloadIcs(R.name.split('（')[0] + '-全程步骤闹钟.ics', events);
+};
 window.launchIosShortcutTimer = function(){
-  const leftSec = tmrR && tmrEndAt ? Math.max(60, Math.ceil((tmrEndAt - Date.now()) / 1000)) : Math.max(60, tmr || (R && R.cook[ci] && R.cook[ci].timer) || 60);
+  const leftSec = Math.max(60, getTotalRemainingSec() || (R && R.cook[ci] && R.cook[ci].timer) || 60);
   const mins = Math.max(1, Math.round(leftSec / 60));
-  if(!tmrR) startCookTimerNow();
   location.href = 'shortcuts://run-shortcut?name=' + encodeURIComponent('厨房计时') + '&input=text&text=' + encodeURIComponent(String(mins));
 };
 window.openTimerHelpModal = function(){
