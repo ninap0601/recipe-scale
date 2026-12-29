@@ -1271,15 +1271,21 @@ function renderDiscover(){
         ? `<span class="tag">差 ${fm.missing.length} 样：${fm.missing.slice(0,2).join('、')}</span>`
         : `<span class="tag">匹配 ${Math.round(fm.ratio*100)}%</span>`;
     const timeMeta = `${(r.prepMinutes||10)+(r.cookMinutes||0)} 分钟${lead && lead.offsetMinutes >= 60 ? ' · 需提前准备' : ''}`;
+    const nut = r.nutrition;
+    const nutLine = nut ? `<div style="font-size:12px;color:var(--ink-2);margin-bottom:8px;font-family:var(--mono)">≈${nut.kcal} kcal · 蛋白 ${nut.protein}g · 碳水 ${nut.carbs}g · 脂肪 ${nut.fat}g${nut.addedSugar === 0 ? ' · 0添加糖' : ''}</div>` : '';
+    const ov = r.overnight;
+    const ovBadge = ov ? `<span class="tag ${ov.ok === true ? 'tag-ok' : ov.ok === false ? 'tag-warn' : 'tag-accent'}">${ov.tag}</span>` : '';
     return `<div class="recipe-card ${isReady?'ready':''}">
       <div style="cursor:pointer" onclick="startR(${origIdx})">
         <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:6px">
           <div style="font-weight:600;font-size:16px;line-height:1.3">${r.name}</div>
           <span class="tag ${r.variants?'tag-accent':''}" style="flex-shrink:0">${r.category || '配菜与硬菜'}</span>
         </div>
-        <div style="font-size:13px;color:var(--ink-2);margin-bottom:10px">${r.subtitle || ''}</div>
+        <div style="font-size:13px;color:var(--ink-2);margin-bottom:8px">${r.subtitle || ''}</div>
+        ${nutLine}
         <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
           ${matchBadge}
+          ${ovBadge}
           ${lead && lead.offsetMinutes >= 120 ? `<span class="tag tag-warn">${lead.label}</span>` : ''}
           <span class="meta">${timeMeta}</span>
         </div>
@@ -1759,6 +1765,8 @@ function applyVariant(idx){
     R.discrete = v.discrete || baseRecipe.discrete;
     R.tools = v.tools || baseRecipe.tools;
     R.flavorModes = v.flavorModes || baseRecipe.flavorModes;
+    R.nutrition = v.nutrition || baseRecipe.nutrition;
+    R.overnight = v.overnight || baseRecipe.overnight;
   } else {
     vi = 0; R = baseRecipe;
   }
@@ -1821,7 +1829,20 @@ window.goPrep = function(){
   renderVariantPicker('prep-variants');
   renderPrepFlavorBar();
 
-  $('pw').innerHTML = (R.warns || []).map(t=>`<div class="notice">${t}</div>`).join('');
+  let pwHtml = '';
+  if(R.nutrition || R.overnight){
+    const n = R.nutrition, ov = R.overnight;
+    pwHtml += `<div class="card" style="margin-bottom:14px;padding:12px 16px;display:flex;flex-direction:column;gap:6px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+        <div class="eyebrow" style="margin:0">营养估算与冷藏备餐适配（按基准 1 份）</div>
+        ${ov ? `<span class="tag ${ov.ok === true ? 'tag-ok' : ov.ok === false ? 'tag-warn' : 'tag-accent'}">${ov.tag}</span>` : ''}
+      </div>
+      ${n ? `<div style="font-size:13px;font-family:var(--mono);font-weight:600">≈ ${n.kcal} kcal · 蛋白质 ${n.protein}g · 碳水 ${n.carbs}g · 脂肪 ${n.fat}g${n.addedSugar === 0 ? ' · 0 添加糖' : ''}${n.highlight ? ' · ' + n.highlight : ''}</div>` : ''}
+      ${ov && ov.note ? `<div style="font-size:13px;color:var(--ink-2)">${ov.note}</div>` : ''}
+    </div>`;
+  }
+  pwHtml += (R.warns || []).map(t=>`<div class="notice">${t}</div>`).join('');
+  $('pw').innerHTML = pwHtml;
 
   let left = '';
   if(R.vessels && R.vessels.length){
