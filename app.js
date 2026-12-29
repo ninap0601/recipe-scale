@@ -1825,12 +1825,12 @@ window.goPrep = function(){
 
   let left = '';
   if(R.vessels && R.vessels.length){
-    left += `<div class="card" style="margin-bottom:14px"><div class="eyebrow">先摆出这 ${R.vessels.length} 只容器</div><ul class="check-list">`
+    left += `<div class="card" style="margin-bottom:14px"><div class="eyebrow">开做前先摆齐这 ${R.vessels.length} 件容器 / 烤盘（摆上台面再开工）</div><ul class="check-list">`
       + R.vessels.map((v,idx)=>checkItem('v'+idx, `<strong>${v.name}</strong> — <span style="color:var(--ink-2)">${v.use}</span>`)).join('')
       + `</ul></div>`;
   }
   if(R.tools && R.tools.length){
-    left += `<div class="card"><div class="eyebrow">器具与锅具</div><ul class="check-list">`
+    left += `<div class="card"><div class="eyebrow">开做前先摆齐这 ${R.tools.length} 样工具与耗材（中途绝不临时翻找）</div><ul class="check-list">`
       + R.tools.map((t,idx)=>checkItem('t'+idx, t)).join('')
       + `</ul></div>`;
   }
