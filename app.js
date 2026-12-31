@@ -611,6 +611,7 @@ function normalizeBowls(recipe){
 }
 
 function calcVal(item){
+  if(typeof item.fixedVal === 'number') return roundNice(item.fixedVal);
   const base = bw > 0 ? bw : R.base.amount;
   const f = getFlavorFactor(R, item.name);
   return roundNice(base * item.r * f);
@@ -975,7 +976,7 @@ document.body.innerHTML = `
       <div style="display:flex;gap:10px;margin-top:14px">
         <button class="btn" style="flex:1" onclick="cP()">← 上一步</button>
         <button class="btn" style="flex:1" onclick="speakStep()">再说一遍</button>
-        <button class="btn btn-primary" style="flex:1.4" onclick="cN()">下一步 →</button>
+        <button class="btn btn-primary" id="btn-cook-next" style="flex:1.4" onclick="cN()">下一步 →</button>
       </div>
       <div class="meta" style="margin-top:8px;text-align:center">支持键盘空格 / 蓝牙翻页键直接跳下一步；开“免手口令”可喊“下一步 / 暂停 / 再说一遍”</div>
     </div>
@@ -1450,7 +1451,425 @@ window.exportMealPlanIcs = function(dayOffset){
   downloadIcs(tag + '.ics', events);
 };
 
+function shortRecipeName(name){
+  return (name || '').split(/[·（(]/)[0].trim();
+}
+function ensureMealPlanMeta(){
+  state.mealPlan = state.mealPlan || { targetTime:'18:30', items:[] };
+  state.mealPlan.weights = state.mealPlan.weights || {};
+  state.mealPlan.variants = state.mealPlan.variants || {};
+}
+window.setMealPlanWeight = function(recipeName, val){
+  ensureMealPlanMeta();
+  const n = parseFloat(val);
+  if(n > 5) state.mealPlan.weights[recipeName] = Math.round(n * 10) / 10;
+  else delete state.mealPlan.weights[recipeName];
+  saveState();
+  renderPlanner();
+};
+window.scaleMealPlanWeight = function(recipeName, mult){
+  ensureMealPlanMeta();
+  const r = recipes.find(x => x.name === recipeName);
+  if(!r) return;
+  const vIdx = state.mealPlan.variants[recipeName] || 0;
+  const v = (r.variants && r.variants[vIdx]) || null;
+  const baseAmt = (v && v.base && v.base.amount) || (r.base && r.base.amount) || 100;
+  state.mealPlan.weights[recipeName] = Math.round(baseAmt * mult);
+  saveState();
+  renderPlanner();
+};
+window.setMealPlanVariant = function(recipeName, vIdx){
+  ensureMealPlanMeta();
+  state.mealPlan.variants[recipeName] = parseInt(vIdx, 10) || 0;
+  delete state.mealPlan.weights[recipeName];
+  saveState();
+  renderPlanner();
+};
+
+function resolvePlannedRecipe(baseR){
+  ensureMealPlanMeta();
+  const vIdx = state.mealPlan.variants[baseR.name] || 0;
+  let resolved = baseR;
+  if(baseR.variants && baseR.variants.length){
+    const safeIdx = Math.max(0, Math.min(vIdx, baseR.variants.length - 1));
+    const v = baseR.variants[safeIdx];
+    resolved = Object.assign({}, baseR, v);
+    resolved.name = baseR.name;
+    resolved.subtitle = v.desc || v.label || baseR.subtitle;
+    resolved.base = Object.assign({}, baseR.base, v.base || {});
+    resolved.tools = v.tools || baseR.tools;
+    resolved.vessels = v.vessels || baseR.vessels;
+    resolved.warns = v.warns || baseR.warns;
+    resolved.ingredients = v.ingredients || baseR.ingredients;
+    resolved.bowls = v.bowls || baseR.bowls;
+    resolved.cook = v.cook || baseR.cook;
+    resolved.flavorModes = v.flavorModes || baseR.flavorModes;
+    resolved.nutrition = v.nutrition || baseR.nutrition;
+    resolved.overnight = v.overnight || baseR.overnight;
+  }
+  const customW = state.mealPlan.weights[baseR.name];
+  const chosenWeight = (customW && customW > 5) ? customW : (resolved.base ? resolved.base.amount : 100);
+  const scaleRatio = (resolved.base && resolved.base.amount) ? (chosenWeight / resolved.base.amount) : 1;
+  return {
+    recipe: resolved,
+    shortName: shortRecipeName(resolved.name),
+    icon: resolved.icon || '🍳',
+    chosenWeight,
+    scaleRatio
+  };
+}
+
+const SHARED_PREP_DICT = [
+  { key: '大蒜', icon: '🧄', re: /大?蒜/, tip: '一次剥完所有蒜，再按各菜切末/切片分碟，菜板只弄脏一次' },
+  { key: '香菜', icon: '🌿', re: /香菜/, tip: '一次洗净拍干切碎，分盘留到各菜出锅撒顶' },
+  { key: '生姜', icon: '🫚', re: /生?姜/, tip: '一次洗净切片/切丝分碟' },
+  { key: '黄柠檬', icon: '🍋', re: /柠檬/, tip: '先统一削皮屑备用，再切开挤汁' },
+  { key: '圆白菜 / 包菜', icon: '🥬', re: /圆白菜|包菜/, tip: '一次洗净甩干拍干，再按各菜手撕大片或刨细丝' },
+  { key: '鲜菌菇', icon: '🍄', re: /菌菇|口蘑|香菇|杏鲍菇|白玉菇|平菇/, tip: '一次清洗控干按各菜切丁/去根' },
+  { key: '马苏里拉芝士碎', icon: '🧀', re: /芝士/, tip: '冷冻室一次抓出全部芝士碎分碟称好，袋子立刻回冻' },
+  { key: '淡口味味噌', icon: '🥣', re: /味噌/, tip: '一次拿出味噌盒称完所有菜需要的份量再收柜' },
+  { key: '日式酱油', icon: '🍶', re: /酱油/, tip: '多道菜共用，一次性称完各碗再收瓶' },
+  { key: '豆腐', icon: '🧈', re: /豆腐/, tip: '一次切块或压干捏碎分盘' },
+  { key: '干辣椒', icon: '🌶️', re: /干红?辣椒/, tip: '一次用厨房剪剪段放小碟' }
+];
+
+function detectSharedPrepItems(resolvedList){
+  const shared = [];
+  SHARED_PREP_DICT.forEach(entry => {
+    const usages = [];
+    resolvedList.forEach(item => {
+      const ingMatch = (item.recipe.ingredients || []).find(line => entry.re.test(line));
+      if(ingMatch){
+        const parts = ingMatch.split(/[+＋]/).map(s => s.trim()).filter(s => entry.re.test(s));
+        const snippet = (parts[0] || ingMatch).trim();
+        usages.push({ dish: item.shortName, icon: item.icon, detail: snippet });
+      }
+    });
+    if(usages.length >= 2){
+      shared.push({ key: entry.key, icon: entry.icon, tip: entry.tip, usages });
+    }
+  });
+  return shared;
+}
+
+function isStepPreheat(s){
+  return /预热/.test((s.text || '') + ' ' + (s.label || ''));
+}
+function isStepPrepCut(s){
+  const txt = (s.text || '') + ' ' + (s.label || '');
+  return s.fire === 'off' && /水槽|菜板|洗净|手撕|剖|切|刨|拍干|烧开水|淘洗/.test(txt) && !/装盘|出炉|分装|撒/.test(txt);
+}
+function isStepFinishPlate(s){
+  const txt = (s.text || '') + ' ' + (s.label || '');
+  return s.fire === 'off' && /装盘|分装|出炉提香|趁脆开吃|关火/.test(txt);
+}
+function isStepBackgroundWait(s){
+  if(s.floatTimer && s.floatTimer.sec >= 120) return true;
+  const txt = (s.text || '') + ' ' + (s.label || '');
+  if(/干煸|翻炒|爆炒|焯水|煸香|划散/.test(txt)) return false;
+  if((s.timer || 0) >= 300 && /烤|焗|炖|焖|煮|发|醒|静置|泡/.test(txt)) return true;
+  return false;
+}
+function estimateDishCookSec(r){
+  const sumTimers = (r.cook || []).reduce((acc, s) => acc + (s.timer || 0) + ((s.floatTimer && s.floatTimer.sec && !s.timer) ? s.floatTimer.sec : 0), 0);
+  if(sumTimers > 0) return sumTimers;
+  return (r.cookMinutes || 10) * 60;
+}
+
+function buildMergedMealRecipe(resolvedList){
+  const shared = detectSharedPrepItems(resolvedList);
+  const titleNames = resolvedList.map(x => x.shortName).join(' + ');
+
+  // 1. 合并营养估算（按各菜单份汇总）
+  let sumKcal = 0, sumP = 0, sumC = 0, sumF = 0, hasNut = false;
+  resolvedList.forEach(x => {
+    const n = x.recipe.nutrition;
+    if(n){
+      hasNut = true;
+      sumKcal += n.kcal || 0;
+      sumP += n.protein || 0;
+      sumC += n.carbs || 0;
+      sumF += n.fat || 0;
+    }
+  });
+
+  // 2. 合并容器、去重工具、合并食材清单
+  const vessels = [];
+  const tools = [];
+  const toolSeen = new Set();
+  const ingredients = [];
+  const warns = [];
+
+  if(shared.length){
+    warns.push('【同类项已自动合并】' + shared.map(sh => `${sh.icon} ${sh.key}（${sh.usages.map(u => `${u.dish}：${u.detail}`).join(' ｜ ')}）→ ${sh.tip}`).join('；'));
+  }
+  warns.push('【全流程单界面并行，不用关菜 A 开菜 B】烤箱/慢炖等免守步骤会自动挂到顶栏后台计时，快手炒菜自动安排在最后几分钟插空开火，保证多道菜同一分钟热腾腾齐上桌！');
+
+  resolvedList.forEach(x => {
+    const tag = `${x.icon} ${x.shortName}`;
+    (x.recipe.vessels || []).forEach(v => {
+      vessels.push({ name: `【${x.shortName}】${v.name}`, use: v.use });
+    });
+    (x.recipe.tools || []).forEach(t => {
+      const norm = t.split(/[（(]/)[0].trim();
+      if(!toolSeen.has(norm)){
+        toolSeen.add(norm);
+        tools.push(t);
+      }
+    });
+    ingredients.push(`━━ ${tag}（主料 ${x.recipe.base.name} ${x.chosenWeight}${x.recipe.base.unit}）━━`);
+    (x.recipe.ingredients || []).forEach(g => ingredients.push(`${x.icon} ${g}`));
+  });
+
+  // 3. 合并集中称量波次（每个 item 锁定 fixedVal，过滤炒菜油）
+  const mergedBowls = [];
+  resolvedList.forEach(x => {
+    const srcBowls = normalizeBowls(x.recipe);
+    srcBowls.forEach(b => {
+      const items = (b.items || []).map(it => {
+        const f = getFlavorFactor(x.recipe, it.name);
+        const val = roundNice(x.chosenWeight * it.r * f);
+        return Object.assign({}, it, {
+          fixedVal: val,
+          note: (it.note ? it.note + ' · ' : '') + `归属：${x.shortName}`
+        });
+      });
+      if(items.length){
+        mergedBowls.push({
+          name: `${x.icon} ${x.shortName} · ${b.name}`,
+          stepTag: `合炉称量 · ${x.shortName}`,
+          instruction: b.instruction || '放上容器归零依次称入',
+          afterAction: b.afterAction || null,
+          items
+        });
+      }
+    });
+  });
+  mergedBowls.forEach((b, idx) => {
+    b.stepTag = `合炉称量 ${idx + 1} / ${mergedBowls.length} · ${b.name.split('·')[0].trim()}`;
+    if(idx === mergedBowls.length - 1){
+      b.afterAction = { text: '全部菜品的调料已一次称完！所有瓶罐与电子秤收柜清场，下面进入合炉并行开做', timer: 0 };
+    }
+  });
+
+  // 4. 构建真正的并行烹饪总时间轴
+  const preheatSteps = [];
+  const prepCutParts = [];
+  const finishParts = [];
+  const dishActiveQueues = [];
+
+  resolvedList.forEach(x => {
+    const active = [];
+    let seenFire = false;
+    (x.recipe.cook || []).forEach((s, idx) => {
+      const isLast = idx === (x.recipe.cook.length - 1);
+      if(!seenFire && isStepPreheat(s)){
+        preheatSteps.push({ dish: x, step: s });
+        return;
+      }
+      if(!seenFire && isStepPrepCut(s)){
+        prepCutParts.push({ dish: x, step: s });
+        return;
+      }
+      if(isLast && isStepFinishPlate(s)){
+        finishParts.push({ dish: x, step: s });
+        return;
+      }
+      seenFire = true;
+      active.push(Object.assign({}, s, { _dish: x }));
+    });
+    dishActiveQueues.push({
+      dish: x,
+      totalSec: estimateDishCookSec(x.recipe),
+      steps: active
+    });
+  });
+
+  // 按耗时从长到短排序：长时主菜先启动，短时快手菜自动插空到长时后台窗口
+  dishActiveQueues.sort((a, b) => b.totalSec - a.totalSec);
+
+  const mergedCook = [];
+  let stepNo = 1;
+  const pushStep = (obj) => {
+    obj.label = `${stepNo} · ${obj.label}`;
+    mergedCook.push(obj);
+    stepNo++;
+  };
+
+  // Phase 1: 统一预热
+  if(preheatSteps.length){
+    const txt = preheatSteps.map(p => `${p.dish.icon}【${p.dish.shortName}】${p.step.text.replace(/^【[^】]+】/, '')}`).join('；');
+    pushStep({
+      text: `【合炉预热】先一次性打开需要预热的电器：${txt}`,
+      detail: '趁预热空档完成所有菜的合并切配，零干等时间。',
+      visual: 'rest',
+      fire: 'large',
+      timer: 0,
+      label: '【合炉预热】一次开炉预热',
+      speak: '第一步先一次性开启烤箱预热，然后去菜板合并切配所有菜。'
+    });
+  }
+
+  // Phase 2: 合并同类项切配（菜板只洗一次！）
+  if(prepCutParts.length || shared.length){
+    const sharedLines = shared.map(sh => `${sh.icon}【一次处理${sh.key}】${sh.usages.map(u => `${u.dish}：${u.detail}`).join(' ＋ ')}（${sh.tip}）`);
+    const dishCutLines = prepCutParts.map(p => `${p.dish.icon}【${p.dish.shortName}】${p.step.text.replace(/^【[^】]+】/, '')}`);
+    const bodyText = (sharedLines.length ? `先统一处理共用食材 → ${sharedLines.join('；')}。再完成各菜洗切：` : '按菜一次洗切备齐：') + dishCutLines.join('；') + ' → 菜板刀具一次性收进水槽！';
+    pushStep({
+      text: `【合并切配 · 菜板只用一次】${bodyText}`,
+      detail: sharedLines.length
+        ? '共用食材（如蒜、香菜、菌菇等）只需拿一次、切一次、分别放进对应小碟，绝不重复洗切，切完直接清理台面进入开火！'
+        : '所有菜品的洗切在此一步全部做完，菜板刀具一次清进水槽，后面全程专心控火。',
+      visual: 'fold',
+      fire: 'off',
+      timer: 0,
+      label: '【合并切配】同类项一次切分 + 菜板收水槽',
+      speak: shared.length
+        ? `合并切配开始，先把共用的${shared.map(s=>s.key).join('和')}一次处理好分碟，再把各道菜切配完，菜板一次性收进水槽。`
+        : '合并切配开始，一次性切配完所有菜的食材，菜板收进水槽。'
+    });
+  }
+
+  // Phase 3: 主菜推进 + 后台自动挂起 + 快手菜卡点插空
+  const primary = dishActiveQueues[0];
+  const secondary = dishActiveQueues.slice(1);
+  const splicedIds = new Set();
+
+  // 找到主菜最后一个长时间后台挂起步骤（例如彩椒焗烤 13 分钟 / 排骨最后炖 20 分钟），把快手菜插在它后面！
+  let lastLongBgIdx = -1;
+  if(primary){
+    primary.steps.forEach((s, idx) => {
+      const bgSec = (s.floatTimer && s.floatTimer.sec) || (isStepBackgroundWait(s) ? (s.timer || 0) : 0);
+      if(bgSec >= 300) lastLongBgIdx = idx;
+    });
+  }
+
+  function formatCookStepForMerge(s, dish, extraWaitHint){
+    const bgWait = isStepBackgroundWait(s);
+    const copy = Object.assign({}, s);
+    delete copy._dish;
+    const cleanText = (copy.text || '').replace(/^【([^】]+)】/, `【${dish.icon} ${dish.shortName} · $1】`);
+    copy.text = cleanText.startsWith('【') ? cleanText : `【${dish.icon} ${dish.shortName}】${cleanText}`;
+    const cleanLbl = (copy.label || '').replace(/^\d+\s*·\s*/, '');
+    copy.label = `${dish.icon} ${dish.shortName} · ${cleanLbl}`;
+    if(extraWaitHint) copy.waitHint = extraWaitHint;
+
+    // 如果是免守后台步骤（烤箱/慢炖），强制转为非阻塞 floatTimer，绝不锁死屏幕！
+    if(bgWait){
+      const sec = (copy.floatTimer && copy.floatTimer.sec) || copy.timer || 0;
+      if(sec > 0){
+        copy.floatTimer = {
+          label: (copy.floatTimer && copy.floatTimer.label) || `${dish.icon} ${dish.shortName}`,
+          sec
+        };
+        copy.timer = 0;
+      }
+    }
+    return copy;
+  }
+
+  if(primary){
+    primary.steps.forEach((s, idx) => {
+      const formatted = formatCookStepForMerge(s, primary.dish, null);
+      pushStep(formatted);
+
+      // 如果刚把主菜最后一个长时后台步挂到顶栏，立刻把能在空档完成的快手菜卡点插进来！
+      if(idx === lastLongBgIdx && secondary.length){
+        const bgLabel = (formatted.floatTimer && formatted.floatTimer.label) || primary.dish.shortName;
+        const bgMin = Math.round(((formatted.floatTimer && formatted.floatTimer.sec) || 600) / 60);
+
+        secondary.forEach(secQueue => {
+          const needMin = Math.max(2, Math.round((secQueue.dish.recipe.cookMinutes || 5)));
+          const triggerRemain = Math.min(bgMin, needMin + 1);
+          splicedIds.add(secQueue.dish.recipe.name);
+
+          secQueue.steps.forEach((ss, sIdx) => {
+            const waitHint = (sIdx === 0)
+              ? (triggerRemain < bgMin
+                  ? `主菜「${bgLabel}」正在顶栏倒计时（共 ${bgMin} 分钟）！等顶栏剩约 ${triggerRemain} 分钟时再开始做「${secQueue.dish.shortName}」，两道菜就能同一分钟热腾腾齐上桌！`
+                  : `主菜「${bgLabel}」已挂到顶栏后台计时，现在正好立刻同步开做「${secQueue.dish.shortName}」！`)
+              : null;
+            pushStep(formatCookStepForMerge(ss, secQueue.dish, waitHint));
+          });
+        });
+      }
+    });
+  }
+
+  // 未被插空的其余次菜顺序接上（无需切换食谱）
+  secondary.forEach(secQueue => {
+    if(splicedIds.has(secQueue.dish.recipe.name)) return;
+    secQueue.steps.forEach(ss => {
+      pushStep(formatCookStepForMerge(ss, secQueue.dish, null));
+    });
+  });
+
+  // Phase 4: 同分钟齐上桌与分装
+  if(finishParts.length){
+    const txt = finishParts.map(p => `${p.dish.icon}【${p.dish.shortName}】${p.step.text.replace(/^【[^】]+】/, '')}`).join('；');
+    pushStep({
+      text: `【同分钟齐上桌与分装】${txt}`,
+      detail: '确认顶栏所有后台计时器到点出炉，趁热撒提香料上桌；耐冷藏的主菜顺手分装一份留明天午饭。',
+      visual: 'plate',
+      fire: 'off',
+      timer: 0,
+      label: '【同分钟齐上桌】出炉撒料 + 次日便当分装',
+      speak: '所有菜都快到点了，趁热撒料装盘齐上桌，耐冷藏的顺手留一份明天午饭。'
+    });
+  }
+
+  return {
+    name: `合炉总控：${titleNames}`,
+    subtitle: `${resolvedList.length} 道菜统一统筹 · 共用食材只切一次 · 烤箱/慢炖自动挂顶栏计时`,
+    category: '合炉菜单',
+    icon: '🔥',
+    isMergedMeal: true,
+    sourceRecipes: resolvedList.map(x => x.recipe),
+    nutrition: hasNut ? {
+      kcal: Math.round(sumKcal),
+      protein: Math.round(sumP * 10) / 10,
+      carbs: Math.round(sumC * 10) / 10,
+      fat: Math.round(sumF * 10) / 10,
+      addedSugar: 0,
+      highlight: `${resolvedList.length} 道菜单份合计估算`
+    } : null,
+    overnight: {
+      ok: true,
+      tag: '🔥 多菜并行总控 · 零切换开做',
+      note: '蔬菜类当晚趁脆吃完，耐冷藏蛋白质主菜（如彩椒焗盅/炖菜/蛋饼）留一半作明天午饭。'
+    },
+    base: { name: '合炉总控（各菜份量已在今日菜单锁定）', amount: 100, unit: '份', vessel: '总台面' },
+    warns,
+    vessels,
+    tools,
+    ingredients,
+    bowls: mergedBowls,
+    cook: mergedCook
+  };
+}
+
+window.startMergedMeal = function(){
+  const names = (state.mealPlan && state.mealPlan.items) || [];
+  const chosen = names.map(n => recipes.find(r => r.name === n)).filter(Boolean);
+  if(chosen.length < 2){
+    if(chosen.length === 1) startR(recipes.indexOf(chosen[0]));
+    return;
+  }
+  const resolvedList = chosen.map(resolvePlannedRecipe);
+  const merged = buildMergedMealRecipe(resolvedList);
+  baseRecipe = merged;
+  vi = 0;
+  R = merged;
+  bowls = normalizeBowls(R);
+  bw = R.base.amount;
+  detectedBaseW = bw;
+  bi = 0; ii = 0; bowlReady = false; prepChecks = {};
+  panBatch = 1; panWaitingNext = false;
+  goPrep();
+};
+
 function renderPlanner(){
+  ensureMealPlanMeta();
   const targetTime = (state.mealPlan && state.mealPlan.targetTime) || '18:30';
   if($('plan-time')) $('plan-time').value = targetTime;
   const names = (state.mealPlan && state.mealPlan.items) || [];
@@ -1460,16 +1879,20 @@ function renderPlanner(){
     $('planner-body').innerHTML = renderDailyReminderCard() + `<div class="card" style="text-align:center;padding:42px 20px">
       <div class="title-md" style="margin-bottom:8px">今日菜单还是空的</div>
       <p style="font-size:14px;color:var(--ink-2);max-width:460px;margin:0 auto 18px">
-        在「食谱发现」里给想做的 1 道或多道菜点 <strong>「+ 加入今日菜单」</strong>（例如一起选：脆皮三文鱼 + 迷你法棍 + 150g 鹰嘴豆），这里会自动倒推出<strong>提前解冻/风干/预热时间表，并一键导出到手机本地日历响铃</strong>。
+        在「食谱发现」里给想做的 2 道或多道菜点 <strong>「+ 加入今日菜单」</strong>（例如：彩椒菌菇芝士焗盅 + 酸辣手撕包菜），点<strong>「🔥 一键合炉开做」</strong>即可自动合并切蒜备菜、一次称料，并把烤箱计时挂到顶栏无缝并行炒菜！
       </p>
       <button class="btn btn-primary" onclick="switchTab('discover')">去挑今天想做的菜 →</button>
     </div>`;
     return;
   }
 
+  const resolvedList = chosen.map(resolvePlannedRecipe);
+  const sharedPrep = chosen.length >= 2 ? detectSharedPrepItems(resolvedList) : [];
+
   // 1. 汇总全部异步前置任务（倒序按提前量排列，直接兼容未来机器人任务队列）
   const timeline = [];
-  chosen.forEach(r=>{
+  resolvedList.forEach(item=>{
+    const r = item.recipe;
     (r.leadTasks || []).forEach(t=>{
       timeline.push({
         recipe: r.name,
@@ -1486,38 +1909,83 @@ function renderPlanner(){
 
   // 2. 合并食材与库存对照
   const allIngs = [];
-  chosen.forEach(r=>{
-    const fm = evalFridgeMatch(r);
-    allIngs.push({recipe: r.name, have: fm.have, missing: fm.missing});
+  resolvedList.forEach(item=>{
+    const fm = evalFridgeMatch(item.recipe);
+    allIngs.push({recipe: item.recipe.name, have: fm.have, missing: fm.missing});
   });
   const missingSet = new Set();
   allIngs.forEach(x=>x.missing.forEach(m=>missingSet.add(m)));
 
   // 3. 汇总设备并行占用
   const appUsage = {};
-  chosen.forEach(r=>{
-    (r.appliances || []).forEach(a=>{
+  resolvedList.forEach(item=>{
+    (item.recipe.appliances || []).forEach(a=>{
       appUsage[a] = appUsage[a] || [];
-      appUsage[a].push(r.name);
+      appUsage[a].push(item.shortName);
     });
   });
 
-  $('planner-body').innerHTML = renderDailyReminderCard() + `
+  const mergedBanner = chosen.length >= 2 ? `
+    <div class="card" style="margin-bottom:18px;border:1.5px solid var(--accent);background:linear-gradient(135deg,#fffaf5 0%,#ffffff 100%)">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap">
+        <div style="flex:1;min-width:240px">
+          <div class="eyebrow" style="color:var(--accent);margin-bottom:4px">🔥 多菜合炉并行总控（无需关菜 A 开菜 B）</div>
+          <div class="title-md" style="margin-bottom:6px">${resolvedList.map(x => `${x.icon} ${x.shortName}`).join(' ＋ ')}</div>
+          <div style="font-size:13px;color:var(--ink-2);line-height:1.6">
+            ${sharedPrep.length
+              ? `<strong>已发现 ${sharedPrep.length} 项跨菜共用食材自动合并：</strong>` + sharedPrep.map(s => `${s.icon}${s.key}`).join('、') + '（一次洗切分碟，菜板只洗一次）；烤箱/慢炖自动挂顶栏后台倒计时，快手菜最后卡点插空出锅。'
+              : '自动合并备菜洗切、一次称完所有需称调料、烤箱/慢炖自动挂顶栏倒计时并插空炒快手菜，同分钟热腾腾齐上桌。'}
+          </div>
+        </div>
+        <button class="btn btn-accent" style="height:48px;padding:0 22px;font-size:15px;font-weight:600" onclick="startMergedMeal()">🔥 一键合炉开做（${chosen.length} 道并行）→</button>
+      </div>
+      ${sharedPrep.length ? `
+        <div style="margin-top:12px;padding-top:10px;border-top:1px dashed var(--line);display:flex;flex-direction:column;gap:5px">
+          ${sharedPrep.map(sh => `<div style="font-size:12.5px;color:var(--ink-2)"><strong>${sh.icon} 共用${sh.key}：</strong>${sh.usages.map(u => `${u.dish}（${u.detail}）`).join(' ＋ ')}</div>`).join('')}
+        </div>
+      ` : ''}
+    </div>
+  ` : '';
+
+  $('planner-body').innerHTML = renderDailyReminderCard() + mergedBanner + `
     <div class="grid-2" style="margin-bottom:18px">
       <div class="card">
-        <div class="eyebrow">已选菜品（${chosen.length} 道 · 目标开饭 ${targetTime}）</div>
-        <div style="display:flex;flex-direction:column;gap:8px">
-          ${chosen.map(r=>{
-            const idx = recipes.indexOf(r);
-            return `<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 10px;background:var(--bg);border-radius:8px;gap:8px">
-              <div>
-                <div style="font-weight:600;font-size:14px">${r.name}</div>
-                <div class="meta">${r.category} · 主料 ${r.base.name} ${r.base.amount}${r.base.unit}</div>
+        <div class="eyebrow">已选菜品（${chosen.length} 道 · 可先调好每道份量与档位再一键合炉）</div>
+        <div style="display:flex;flex-direction:column;gap:10px">
+          ${resolvedList.map(item=>{
+            const r = item.recipe;
+            const origR = recipes.find(x => x.name === r.name);
+            const idx = recipes.indexOf(origR);
+            const vIdx = state.mealPlan.variants[r.name] || 0;
+            const baseDefault = r.base ? r.base.amount : 100;
+            const unit = (r.base && r.base.unit) || 'g';
+            const isDouble = Math.abs(item.chosenWeight - baseDefault * 2) < 1;
+            return `<div style="padding:10px 12px;background:var(--bg);border-radius:10px;display:flex;flex-direction:column;gap:8px">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+                <div>
+                  <div style="font-weight:600;font-size:14px">${item.icon} ${r.name}</div>
+                  <div class="meta">${r.category} · 主料 ${r.base.name}</div>
+                </div>
+                <div style="display:flex;gap:6px;flex-shrink:0">
+                  <button class="btn btn-xs" onclick="startR(${idx})">单做</button>
+                  <button class="btn btn-xs" onclick="toggleMealPlanItem('${r.name}');renderPlanner()">移除</button>
+                </div>
               </div>
-              <div style="display:flex;gap:6px">
-                <button class="btn btn-xs btn-primary" onclick="startR(${idx})">开做</button>
-                <button class="btn btn-xs" onclick="toggleMealPlanItem('${r.name}');renderPlanner()">移除</button>
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                <span class="meta">份量：</span>
+                <button class="btn btn-xs ${!isDouble && item.chosenWeight===baseDefault?'btn-primary':''}" onclick="scaleMealPlanWeight('${r.name}', 1)">1× (${baseDefault}${unit})</button>
+                <button class="btn btn-xs ${isDouble?'btn-primary':''}" onclick="scaleMealPlanWeight('${r.name}', 2)">2× 翻倍 (${baseDefault*2}${unit})</button>
+                <input type="number" class="field" style="width:74px;height:28px;font-size:12px;text-align:center;font-family:var(--mono)" value="${item.chosenWeight}" onchange="setMealPlanWeight('${r.name}', this.value)">
+                <span class="meta">${unit}</span>
               </div>
+              ${origR && origR.variants && origR.variants.length ? `
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                  <span class="meta">档位：</span>
+                  <select class="field" style="height:28px;font-size:12px;padding:0 8px;max-width:100%" onchange="setMealPlanVariant('${r.name}', this.value)">
+                    ${origR.variants.map((v, vi2)=>`<option value="${vi2}" ${vi2===vIdx?'selected':''}>${v.label}</option>`).join('')}
+                  </select>
+                </div>
+              ` : ''}
             </div>`;
           }).join('')}
         </div>
@@ -1527,14 +1995,14 @@ function renderPlanner(){
         <div class="eyebrow">库存核对与设备并行</div>
         ${missingSet.size > 0
           ? `<div class="notice"><strong>冰箱暂缺 ${missingSet.size} 样（建议补货）：</strong>${Array.from(missingSet).join('、')}</div>`
-          : `<div class="notice notice-ok"><strong>冰箱现有食材已全覆盖今日菜单</strong>，可直接按时间轴开工。</div>`
+          : `<div class="notice notice-ok"><strong>冰箱现有食材已全覆盖今日菜单</strong>，可直接点上方一键合炉开工。</div>`
         }
         <div style="margin-top:10px">
           <div style="font-size:12px;font-weight:600;color:var(--ink-2);margin-bottom:6px">厨房设备占用检查</div>
           ${Object.keys(appUsage).length ? Object.entries(appUsage).map(([ap, list])=>`
             <div style="display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px dashed var(--line);font-size:13px">
               <span>${ap}</span>
-              <span class="${list.length>1?'status-text over':'meta'}">${list.length>1 ? '共用冲突：' + list.join(' + ') : list[0]}</span>
+              <span class="${list.length>1?'status-text over':'meta'}">${list.length>1 ? '顺次共用：' + list.join(' → ') : list[0]}</span>
             </div>
           `).join('') : '<div class="meta">无需占灶具，可直接冷餐/饮品组合。</div>'}
         </div>
@@ -1605,7 +2073,8 @@ window.completeMealDeduct = function(){
 
 window.deductCurrentRecipeAndHome = function(){
   if(R){
-    const changed = deductRecipesFromInventory([R]);
+    const list = (R.isMergedMeal && Array.isArray(R.sourceRecipes) && R.sourceRecipes.length) ? R.sourceRecipes : [R];
+    const changed = deductRecipesFromInventory(list);
     if(changed.length) alert('已自动扣减库存：\n' + changed.join('\n'));
   }
   switchTab('fridge');
@@ -1886,6 +2355,12 @@ function updatePrepCount(){
 }
 
 window.goMain = function(){
+  if(R && R.isMergedMeal){
+    bw = R.base.amount || 100;
+    detectedBaseW = bw;
+    goBowls();
+    return;
+  }
   showPage('pg-main');
   $('mh-tag').textContent = '主料 · ' + (R.base.vessel || '主容器');
   $('mh-title').textContent = '放入 ' + R.base.name;
@@ -2319,14 +2794,31 @@ function startCookStep(immediateTimer){
   $('cdetail').textContent = s.detail || '';
 
   let visualHtml = renderVisual(s.visual, s.fire);
+  if(s.waitHint){
+    visualHtml += `<div style="margin-top:12px;padding:12px 14px;border-radius:10px;background:#fef6e4;border:1px solid #f0d59a;font-size:13.5px;color:#5c4308">
+      <strong>⏱ 并行卡点提醒：</strong>${s.waitHint}
+    </div>`;
+  }
   if(s.floatTimer && s.floatTimer.sec){
-    const mins = Math.round(s.floatTimer.sec / 60);
+    const mins = Math.max(1, Math.round(s.floatTimer.sec / 60));
     visualHtml += `<div style="margin-top:12px;padding:12px 14px;border-radius:10px;background:var(--accent-soft);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
-      <div style="font-size:13px"><strong>并行计时：</strong>挂到页面顶栏倒数 ${mins} 分钟，然后立刻点“下一步”去切菜</div>
-      <button class="btn btn-sm btn-accent" onclick="startFloatTimer('${s.floatTimer.label}', ${s.floatTimer.sec})">挂起 ${mins} 分钟计时</button>
+      <div style="font-size:13px"><strong>后台并行计时（不中断当前流程）：</strong>点下方主按钮会自动挂到页面顶栏倒数 ${mins} 分钟，并立刻无缝进入下一步，绝不用关掉当前菜</div>
+      <button class="btn btn-sm btn-accent" onclick="startFloatTimer('${s.floatTimer.label}', ${s.floatTimer.sec})">立即挂起 ${mins} 分钟</button>
     </div>`;
   }
   $('fd').innerHTML = visualHtml;
+
+  const nextBtn = $('btn-cook-next');
+  if(nextBtn){
+    if(s.floatTimer && s.floatTimer.sec && !(s.timer > 0)){
+      const mins = Math.max(1, Math.round(s.floatTimer.sec / 60));
+      nextBtn.textContent = `已入炉/盖盖 · 挂起 ${mins} 分计时并进下一步 →`;
+    } else if(ci === R.cook.length - 1){
+      nextBtn.textContent = '全部做好，开吃 →';
+    } else {
+      nextBtn.textContent = '下一步 →';
+    }
+  }
 
   stopCookTimer();
   if(s.timer > 0){
